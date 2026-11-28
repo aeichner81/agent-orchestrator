@@ -1,0 +1,100 @@
+import { z } from 'zod';
+import { RelayConfigSchema } from '../config/config.js';
+import { TaskGraphSchema } from '../graph/schema.js';
+import { AgentResultSchema, AgentRoleSchema } from '../runners/types.js';
+
+export const TaskStatusSchema = z.enum([
+  'queued', 'building', 'testing', 'in_review', 'integrating', 'done', 'needs_human',
+]);
+export type TaskStatus = z.infer<typeof TaskStatusSchema>;
+
+export const RunOutcomeSchema = z.enum(['completed', 'rejected', 'plan_invalid', 'stopped', 'failed']);
+export type RunOutcome = z.infer<typeof RunOutcomeSchema>;
+
+function event<T extends string, P extends z.ZodRawShape>(type: T, payload: P) {
+  return z.strictObject({
+    ts: z.iso.datetime(),
+    agent: z.string().min(1),
+    taskId: z.string().nullable(),
+    type: z.literal(type),
+    payload: z.strictObject(payload),
+  });
+}
+
+const strings = z.array(z.string());
+
+/** The NFR-3 event types, plus the five added by D17. */
+export const RelayEventSchema = z.discriminatedUnion('type', [
+  event('run_started', {
+    runId: z.string(),
+    specPath: z.string(),
+    targetDir: z.string(),
+    demo: z.boolean(),
+    criteria: strings,
+    config: RelayConfigSchema,
+  }),
+  event('agent_started', {
+    callId: z.string(),
+    role: AgentRoleSchema,
+    attempt: z.int(),
+    model: z.string(),
+    promptSummary: z.string(),
+  }),
+  event('tool_used', { callId: z.string(), tool: z.string(), summary: z.string() }),
+  event('message', {
+    callId: z.string().nullable(),
+    kind: z.enum(['text', 'note', 'answer', 'answers_saved']),
+    text: z.string(),
+    question: z.string().nullable(),
+  }),
+  event('handoff', {
+    from: z.string(),
+    to: z.string(),
+    reason: z.string(),
+    rejection: z.boolean(),
+    details: strings,
+  }),
+  event('verdict', {
+    callId: z.string(),
+    role: z.enum(['tester', 'reviewer']),
+    verdict: z.enum(['pass', 'fail', 'approve', 'request_changes']),
+    details: strings,
+    round: z.int(),
+  }),
+  event('gate', {
+    gate: z.enum(['plan', 'final', 'needs_human']),
+    decision: z.enum(['approve', 'reject', 'reload', 'off', 'retry', 'skip', 'stop']),
+    note: z.string().nullable(),
+    needsHuman: strings,
+    blocked: strings,
+  }),
+  event('merge', { callId: z.string(), branch: z.string(), into: z.string() }),
+  event('cost_update', {
+    callId: z.string(),
+    role: AgentRoleSchema,
+    costUsd: z.number().min(0),
+    inputTokens: z.int().min(0),
+    outputTokens: z.int().min(0),
+  }),
+  event('error', {
+    kind: z.enum(['plan_invalid', 'agent_failed']),
+    message: z.string(),
+    errors: strings,
+    source: z.enum(['planner', 'reload']).nullable(),
+  }),
+  event('run_finished', { outcome: RunOutcomeSchema, message: z.string().nullable() }),
+  event('agent_finished', { callId: z.string(), role: AgentRoleSchema, result: AgentResultSchema }),
+  event('task_status', { status: TaskStatusSchema }),
+  event('plan_accepted', {
+    graph: TaskGraphSchema,
+    planMarkdown: z.string(),
+    source: z.enum(['planner', 'reload']),
+  }),
+  event('run_paused', { reason: z.string(), spentUsd: z.number(), capUsd: z.number() }),
+  event('run_resumed', {}),
+]);
+
+export type RelayEvent = z.infer<typeof RelayEventSchema>;
+export type EventType = RelayEvent['type'];
+export type EventOf<T extends EventType> = Extract<RelayEvent, { type: T }>;
+export type Payload<T extends EventType> = EventOf<T>['payload'];

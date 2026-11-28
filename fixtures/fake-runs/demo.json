@@ -1,0 +1,208 @@
+{
+  "answers": [
+    "Round half up, to the nearest cent.",
+    "Give the leftover cents to the first people in the list, one cent each."
+  ],
+  "calls": [
+    {
+      "role": "analyst",
+      "events": [
+        { "type": "tool_used", "tool": "Read", "summary": "SPEC.md" },
+        { "type": "cost_update", "costUsd": 0.01, "inputTokens": 2100, "outputTokens": 220 }
+      ],
+      "result": {
+        "kind": "questions",
+        "questions": [
+          "How should half a cent be rounded?",
+          "When a total doesn't divide evenly, who pays the leftover cents?"
+        ]
+      }
+    },
+    {
+      "role": "planner",
+      "events": [
+        { "type": "tool_used", "tool": "Read", "summary": "SPEC.md" },
+        { "type": "cost_update", "costUsd": 0.18, "inputTokens": 5400, "outputTokens": 1300 }
+      ],
+      "result": {
+        "kind": "plan",
+        "planMarkdown": "# Plan: tip calculator\n\nT1 and T2 are independent and can run in parallel. T3 builds on T1. T4 needs T2 and T3.\n",
+        "graph": {
+          "tasks": [
+            {
+              "id": "T1",
+              "title": "Tip and total",
+              "description": "Work out the tip, rounded to cents, and the total.",
+              "acceptanceCriteria": ["AC-1", "AC-2"],
+              "dependsOn": [],
+              "likelyFiles": ["src/tip.ts"],
+              "size": "S"
+            },
+            {
+              "id": "T2",
+              "title": "Input validation",
+              "description": "Reject negative amounts and fewer than 1 person with clear errors.",
+              "acceptanceCriteria": ["AC-4"],
+              "dependsOn": [],
+              "likelyFiles": ["src/validate.ts"],
+              "size": "S"
+            },
+            {
+              "id": "T3",
+              "title": "Split the bill",
+              "description": "Split a total between people so that the shares add up exactly.",
+              "acceptanceCriteria": ["AC-3"],
+              "dependsOn": ["T1"],
+              "likelyFiles": ["src/split.ts"],
+              "size": "S"
+            },
+            {
+              "id": "T4",
+              "title": "Command line",
+              "description": "Parse the arguments and print the tip, total and shares.",
+              "acceptanceCriteria": ["AC-5"],
+              "dependsOn": ["T2", "T3"],
+              "likelyFiles": ["src/cli.ts"],
+              "size": "M"
+            }
+          ]
+        }
+      }
+    },
+
+    {
+      "role": "builder", "taskId": "T1",
+      "events": [
+        { "type": "tool_used", "tool": "Write", "summary": "test/tip.test.ts" },
+        { "type": "tool_used", "tool": "Write", "summary": "src/tip.ts" },
+        { "type": "cost_update", "costUsd": 0.12, "inputTokens": 8200, "outputTokens": 900 }
+      ],
+      "result": { "kind": "build", "summary": "Added tip() and total(), working in whole cents." }
+    },
+    {
+      "role": "tester", "taskId": "T1",
+      "events": [
+        { "type": "tool_used", "tool": "Bash", "summary": "npm test" },
+        { "type": "cost_update", "costUsd": 0.02, "inputTokens": 4100, "outputTokens": 300 }
+      ],
+      "result": { "kind": "test", "passed": true, "report": "6 tests pass, covering AC-1 and AC-2." }
+    },
+    {
+      "role": "reviewer", "taskId": "T1",
+      "events": [
+        { "type": "tool_used", "tool": "Bash", "summary": "git diff relay/integration" },
+        { "type": "cost_update", "costUsd": 0.07, "inputTokens": 6100, "outputTokens": 350 }
+      ],
+      "result": { "kind": "review", "approved": true, "points": [] }
+    },
+    {
+      "role": "integrator", "taskId": "T1",
+      "events": [
+        { "type": "tool_used", "tool": "Bash", "summary": "npm test" },
+        { "type": "cost_update", "costUsd": 0.04, "inputTokens": 3000, "outputTokens": 200 }
+      ],
+      "result": { "kind": "integrate", "merged": true, "output": "Merged. The full suite passes." }
+    },
+
+    {
+      "role": "builder", "taskId": "T2",
+      "events": [
+        { "type": "tool_used", "tool": "Write", "summary": "src/validate.ts" },
+        { "type": "cost_update", "costUsd": 0.09, "inputTokens": 7000, "outputTokens": 700 }
+      ],
+      "result": { "kind": "build", "summary": "Added input validation with clear messages." }
+    },
+    {
+      "role": "tester", "taskId": "T2",
+      "events": [
+        { "type": "tool_used", "tool": "Bash", "summary": "npm test" },
+        { "type": "cost_update", "costUsd": 0.02, "inputTokens": 3900, "outputTokens": 280 }
+      ],
+      "result": { "kind": "test", "passed": true, "report": "All invalid inputs are rejected (AC-4)." }
+    },
+    {
+      "role": "reviewer", "taskId": "T2",
+      "events": [{ "type": "cost_update", "costUsd": 0.06, "inputTokens": 5200, "outputTokens": 260 }],
+      "result": { "kind": "review", "approved": true, "points": [] }
+    },
+    {
+      "role": "integrator", "taskId": "T2",
+      "events": [{ "type": "cost_update", "costUsd": 0.04, "inputTokens": 3100, "outputTokens": 190 }],
+      "result": { "kind": "integrate", "merged": true, "output": "Merged. The full suite passes." }
+    },
+
+    {
+      "role": "builder", "taskId": "T3",
+      "events": [
+        { "type": "tool_used", "tool": "Write", "summary": "src/split.ts" },
+        { "type": "cost_update", "costUsd": 0.11, "inputTokens": 7900, "outputTokens": 800 }
+      ],
+      "result": { "kind": "build", "summary": "Added split(), rounding each share to cents." }
+    },
+    {
+      "role": "tester", "taskId": "T3",
+      "events": [{ "type": "cost_update", "costUsd": 0.02, "inputTokens": 4000, "outputTokens": 310 }],
+      "result": { "kind": "test", "passed": true, "report": "The split tests pass." }
+    },
+    {
+      "role": "reviewer", "taskId": "T3",
+      "events": [{ "type": "cost_update", "costUsd": 0.08, "inputTokens": 6500, "outputTokens": 520 }],
+      "result": {
+        "kind": "review",
+        "approved": false,
+        "points": [
+          "Splitting 10.00 between 3 people gives 3.33 each, which adds up to 9.99. AC-3 needs the shares to add up to the total.",
+          "Add a test for a total that doesn't divide evenly."
+        ]
+      }
+    },
+    {
+      "role": "builder", "taskId": "T3", "attempt": 2,
+      "events": [
+        { "type": "tool_used", "tool": "Edit", "summary": "src/split.ts" },
+        { "type": "tool_used", "tool": "Edit", "summary": "test/split.test.ts" },
+        { "type": "cost_update", "costUsd": 0.08, "inputTokens": 9100, "outputTokens": 600 }
+      ],
+      "result": { "kind": "build", "summary": "The first people now pay the leftover cents, and an uneven split is tested." }
+    },
+    {
+      "role": "tester", "taskId": "T3", "attempt": 2,
+      "events": [{ "type": "cost_update", "costUsd": 0.02, "inputTokens": 4200, "outputTokens": 300 }],
+      "result": { "kind": "test", "passed": true, "report": "10.00 between 3 gives 3.34, 3.33 and 3.33 (AC-3)." }
+    },
+    {
+      "role": "reviewer", "taskId": "T3", "attempt": 2,
+      "events": [{ "type": "cost_update", "costUsd": 0.05, "inputTokens": 5800, "outputTokens": 200 }],
+      "result": { "kind": "review", "approved": true, "points": [] }
+    },
+    {
+      "role": "integrator", "taskId": "T3",
+      "events": [{ "type": "cost_update", "costUsd": 0.04, "inputTokens": 3200, "outputTokens": 200 }],
+      "result": { "kind": "integrate", "merged": true, "output": "Merged. The full suite passes." }
+    },
+
+    {
+      "role": "builder", "taskId": "T4",
+      "events": [
+        { "type": "tool_used", "tool": "Write", "summary": "src/cli.ts" },
+        { "type": "cost_update", "costUsd": 0.13, "inputTokens": 9800, "outputTokens": 1100 }
+      ],
+      "result": { "kind": "build", "summary": "Added the tip command." }
+    },
+    {
+      "role": "tester", "taskId": "T4",
+      "events": [{ "type": "cost_update", "costUsd": 0.03, "inputTokens": 4600, "outputTokens": 340 }],
+      "result": { "kind": "test", "passed": true, "report": "The command prints the tip, total and shares (AC-5)." }
+    },
+    {
+      "role": "reviewer", "taskId": "T4",
+      "events": [{ "type": "cost_update", "costUsd": 0.07, "inputTokens": 6400, "outputTokens": 300 }],
+      "result": { "kind": "review", "approved": true, "points": [] }
+    },
+    {
+      "role": "integrator", "taskId": "T4",
+      "events": [{ "type": "cost_update", "costUsd": 0.04, "inputTokens": 3300, "outputTokens": 210 }],
+      "result": { "kind": "integrate", "merged": true, "output": "Merged. The full suite passes." }
+    }
+  ]
+}

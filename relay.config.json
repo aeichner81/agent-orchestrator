@@ -1,0 +1,10 @@
+{
+  "runner": "claude-code",
+  "stageOrder": ["build", "test", "review", "integrate"],
+  "gates": { "plan": true, "final": true },
+  "maxParallel": 2,
+  "maxReviewRounds": 2,
+  "maxQuestions": 5,
+  "budget": { "maxUsdPerCall": 3, "maxUsdPerRun": 25, "maxTurnsPerCall": 40 },
+  "commands": { "test": "npm test", "lint": "npm run lint", "build": "npm run build" }
+}

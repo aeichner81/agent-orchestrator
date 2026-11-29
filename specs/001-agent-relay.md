@@ -1,5 +1,6 @@
 # Spec 001: Agent Relay (multi-agent orchestrator)
 Status: Approved (owner, 2026-11-23)
+Revision 2 (2026-11-28): records the owner's answers Q7-Q10 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 1 (2026-11-22): restructures `SPEC.md` (portfolio spec 05) into the house format. It adds numbered user stories, numbers the original acceptance criteria AC-1 to AC-9 (wording unchanged), and adds AC-10 onwards, each taken from a statement already in `SPEC.md` (the section is cited). It records the operator's answers to "Decisions to make". No new features. Section 8 lists the open questions that need an owner decision before they can be specified.
 
 `SPEC.md` stays as the original brief. **This file is the source of truth for IDs (US-x, AC-x, NFR-x).** Tasks, tests and the Planner's coverage check refer to these IDs. If the two files disagree, raise it with the owner. Do not choose one silently.
@@ -141,3 +142,9 @@ AC-1 to AC-9 are the acceptance criteria from `SPEC.md`, in their original order
 - Q4. **What `maxParallel` limits.** The number of tasks in progress at once, so at most `maxParallel` Builders, Testers and Reviewers in total across tasks. This satisfies AC-3. (D12)
 - Q5. **"Simple conflicts" for the Integrator.** The Integrator may resolve a conflict only by editing the conflicting sections, and only if the full suite then passes. Otherwise the task goes back to its Builder with the conflict. (D13)
 - Q6. **No ambiguities found by the Analyst.** No questions are asked, an empty `answers.md` is written, and planning starts. (D14)
+
+**Resolved (operator, 2026-11-28, during Phase 1 planning; see `docs/DECISIONS.md` D15-D18)**
+- Q7. **"Edit and re-run" in AC-13.** Gate 1 offers approve, reject or reload. The operator edits `.relay/plan/tasks.json` while the prompt waits, and reload validates and uses it. (D15)
+- Q8. **"Stage order" in AC-31.** It covers the per-task stages only (default build, test, review, integrate). Build is first and integrate last. Test and review can be swapped or left out. (D16)
+- Q9. **Event types in NFR-3.** `agent_finished`, `task_status`, `plan_accepted`, `run_paused` and `run_resumed` are added to the listed types. (D17)
+- Q10. **Specs without AC IDs.** A target spec must define criteria as list items starting `AC-n`. Otherwise the run stops with a clear error. (D18)

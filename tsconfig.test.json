@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "noEmit": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "paths": {
+      "@agent-relay/core": ["./packages/core/src/index.ts"]
+    }
+  },
+  "include": ["test/**/*.ts", "packages/*/test/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"]
+}

@@ -47,6 +47,9 @@ const answered = (events: RelayEvent[]) =>
 const passed = (events: RelayEvent[], gate: 'plan' | 'final') =>
   ofType(events, 'gate').some((e) => e.payload.gate === gate);
 
+// checkEveryCut resumes a whole run once per event, which can pass Vitest's 5s default on CI.
+const EVERY_CUT_TIMEOUT_MS = 30_000;
+
 async function checkEveryCut(options: HarnessOptions) {
   const full = await run(options);
   const total = full.events.length;
@@ -94,7 +97,7 @@ describe('AC-6: resume after any event', () => {
       if (e.type === 'agent_finished') running--;
     }
     expect(peak).toBe(2);
-  });
+  }, EVERY_CUT_TIMEOUT_MS);
 
   it('completes a run with Needs human, a retry, a skip and a blocked task', async () => {
     const rejections = Object.fromEntries(
@@ -112,7 +115,7 @@ describe('AC-6: resume after any event', () => {
     expect(ofType(full.events, 'gate').map((e) => e.payload.decision)).toEqual([
       'approve', 'retry', 'skip', 'approve',
     ]);
-  });
+  }, EVERY_CUT_TIMEOUT_MS);
 
   it('passes the answers and the rejection feedback on after a resume', async () => {
     const full = await run(normal);

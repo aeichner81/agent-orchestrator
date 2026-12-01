@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","tools":["Read"],"permissionMode":"dontAsk","model":"claude-haiku-5-5","apiKeySource":"none","claude_code_version":"2.1.328"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01Gi6dy2PYfBFDFm7zAnKAbb","name":"Read","input":{"file_path":"C:\\work\\spike\\target repo\\notes.txt"}}]}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796006400,"rateLimitType":"five_hour"}}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01Gi6dy2PYfBFDFm7zAnKAbb","content":"1\thello from the spike\n2\t"}]}}
+{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":2,"total_cost_usd":0.00022424000000000003,"permission_denials":[],"terminal_reason":"max_turns","errors":["Reached maximum number of turns (1)"],"usage":{"input_tokens":2,"output_tokens":130,"cache_creation_input_tokens":742,"cache_read_input_tokens":1064}}

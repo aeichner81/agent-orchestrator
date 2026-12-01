@@ -38,6 +38,8 @@ export const RESULT_KIND: Record<AgentRole, AgentResult['kind']> = {
 /** The facts an agent is given. `prompt` is the same information as text. */
 export interface AgentInput {
   specPath: string;
+  /** The target's CLAUDE.md, if it has one (AC-32). */
+  projectRules?: string;
   task: Task | null;
   answers: Array<{ question: string; answer: string }>;
   /** Why the last attempt was sent back, plus any note from the operator. */
@@ -57,6 +59,11 @@ export interface AgentCall {
   prompt: string;
   input: AgentInput;
   cwd: string;
+  /** Where the runner may keep its own files. Agents can't write there. */
+  runDir: string;
+  /** Files no agent may change, on top of the guard's own list. */
+  protectedPaths: string[];
+  commands: RelayConfig['commands'];
   limits: RelayConfig['budget'];
 }
 
@@ -64,8 +71,12 @@ export interface AgentCall {
 export type RunnerEvent =
   | { type: 'tool_used'; tool: string; summary: string }
   | { type: 'message'; text: string }
+  | { type: 'tool_blocked'; tool: string; summary: string; reason: string }
   | { type: 'cost_update'; costUsd: number; inputTokens: number; outputTokens: number }
   | { type: 'result'; result: AgentResult };
+
+/** The subscription usage limit was hit, so the run must pause (NFR-6). */
+export class UsageLimitError extends Error {}
 
 export interface Runner {
   run(call: AgentCall, signal: AbortSignal): AsyncIterable<RunnerEvent>;

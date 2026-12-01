@@ -1,21 +1,24 @@
 // Carries out what decide() asks for. All I/O goes through the ports in EngineDeps.
 import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { loadAgents, type AgentDefinition } from '../config/agents.js';
 import { loadConfig } from '../config/config.js';
 import { EVENTS_FILE, parseEventLog, RunLog } from '../events/log.js';
-import { agentId, attemptKey, type RunState } from '../events/reducer.js';
+import { agentId, attemptKey, replay, type RunState } from '../events/reducer.js';
+import type { Workspace } from '../git/workspace.js';
 import type { RelayEvent } from '../events/types.js';
 import { extractAcceptanceCriteria } from '../graph/specCriteria.js';
 import { validateTaskGraph } from '../graph/validate.js';
 import { buildReport } from '../report/report.js';
 import {
-  AgentResultSchema, AgentRoleSchema, RESULT_KIND,
+  AgentResultSchema, AgentRoleSchema, RESULT_KIND, UsageLimitError,
   type AgentCall, type AgentInput, type AgentResult, type AgentRole,
 } from '../runners/types.js';
 import { decide, finalSummary, gateDraft, type Action, type Draft } from './decide.js';
 import type { EngineDeps, RunResult } from './ports.js';
 import { buildPrompt, summarisePrompt } from './prompt.js';
+import type { Store } from '../store.js';
 
 export const planDirOf = (targetDir: string) => join(targetDir, '.relay', 'plan');
 export const runDirOf = (targetDir: string, runId: string) => join(targetDir, '.relay', 'runs', runId);
@@ -26,11 +29,18 @@ class AgentFailure extends Error {
     readonly taskId: string | null,
     cause: unknown,
   ) {
-    super(`${agent} failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+    super(`${agent} failed: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
   }
 }
 
-type PromptAction = Extract<Action, { kind: `ask_${string}` }>;
+/** Ctrl+C. Nothing is recorded, so the log stays as it was and the run can be resumed. */
+export class InterruptedError extends Error {
+  constructor(readonly runId: string) {
+    super(`Run ${runId} was interrupted`);
+  }
+}
+
+type PromptAction =Extract<Action, { kind: `ask_${string}` }>;
 
 class Execution {
   private readonly abort = new AbortController();
@@ -53,12 +63,19 @@ class Execution {
   private async emit(draft: Draft): Promise<void> {
     if (this.closed) return;
     const ts = (this.deps.clock?.() ?? new Date()).toISOString();
-    await this.log.append({ ts, ...draft } as RelayEvent);
+    const event = { ts, ...draft } as RelayEvent;
+    await this.log.append(event);
+    this.deps.onEvent?.(event);
   }
 
   async drive(): Promise<void> {
+    const outside = this.deps.signal;
+    let interrupt = () => {};
+    const interrupted = new Promise<void>((resolve) => (interrupt = resolve));
+    outside?.addEventListener('abort', interrupt, { once: true });
     try {
       while (this.state.status === 'running') {
+        if (outside?.aborted) throw new InterruptedError(this.state.runId);
         // Decide only from a state with nothing still queued, or a call could start after the
         // budget cap was reached. No await may come between this loop and decide().
         while (this.log.isWriting) await this.log.settled();
@@ -69,11 +86,14 @@ class Execution {
         if (await this.step(decide(this.state))) continue;
         const waiting = [...this.calls, ...(this.prompt ? [this.prompt] : [])];
         if (waiting.length === 0) throw new Error('The run has nothing to do and nothing to wait for');
-        await Promise.race(waiting);
+        await Promise.race([...waiting, interrupted]);
       }
     } finally {
+      outside?.removeEventListener('abort', interrupt);
       this.closed = true;
       this.abort.abort();
+      // Let stopped calls finish stopping, so that no agent outlives the run.
+      await Promise.all(this.calls);
     }
   }
 
@@ -134,13 +154,14 @@ class Execution {
     return this.emit({
       type: 'run_paused', agent: 'engine', taskId: null,
       payload: {
+        kind: 'budget',
         reason: `The estimated cost of this run, $${spentUsd.toFixed(2)}, has reached its cap of $${capUsd.toFixed(2)}`,
         spentUsd, capUsd,
       },
     });
   }
 
-  /** A failed agent ends the run. Anything else (such as Ctrl+C) leaves it resumable. */
+  /** D32: a failed agent pauses the run, so `resume` can try that call again. */
   private async fail(error: unknown): Promise<void> {
     if (!(error instanceof AgentFailure)) throw error;
     await this.stopCalls();
@@ -148,7 +169,15 @@ class Execution {
       type: 'error', agent: error.agent, taskId: error.taskId,
       payload: { kind: 'agent_failed', message: error.message, errors: [], source: null },
     });
-    await this.finish('failed', error.message);
+    await this.emit({
+      type: 'run_paused', agent: 'engine', taskId: null,
+      payload: {
+        kind: error.cause instanceof UsageLimitError ? 'rate_limit' : 'agent_failed',
+        reason: error.message,
+        spentUsd: this.state.cost.totalUsd,
+        capUsd: null,
+      },
+    });
   }
 
   private buildCall(role: AgentRole, taskId: string | null): AgentCall {
@@ -157,7 +186,8 @@ class Execution {
     const task = state.planning.graph?.tasks.find((t) => t.id === taskId) ?? null;
     const attempt = (state.attempts[attemptKey(role, taskId)] ?? 0) + 1;
     const input: AgentInput = {
-      specPath: state.specPath,
+      specPath: state.agentSpecPath,
+      ...(state.claudeMd ? { projectRules: join(state.targetDir, 'CLAUDE.md') } : {}),
       task,
       answers: state.analysis.answers,
       feedback: role === 'builder' && taskId ? (state.tasks[taskId]?.feedback ?? []) : [],
@@ -173,6 +203,9 @@ class Execution {
       input,
       prompt: buildPrompt(input),
       cwd: state.targetDir,
+      runDir: this.log.runDir,
+      protectedPaths: [state.specPath],
+      commands: state.config.commands,
       limits: state.config.budget,
     };
   }
@@ -194,7 +227,10 @@ class Execution {
     const { callId, role, taskId } = call;
     const agent = call.agentId;
     const signal = this.abort.signal;
+    // Only a real run has a workspace to prepare and commit to.
+    const workspace = role === 'builder' && this.state.scope === 'first_task' ? this.deps.workspace : undefined;
     try {
+      if (workspace) await workspace.prepare(this.state.targetDir);
       let result: AgentResult | null = null;
       for await (const event of this.deps.runner.run(call, signal)) {
         if (signal.aborted) return;
@@ -206,6 +242,15 @@ class Execution {
           await this.emit({
             type: 'tool_used', agent, taskId,
             payload: { callId, tool: event.tool, summary: event.summary },
+          });
+        } else if (event.type === 'tool_blocked') {
+          // AC-5, AC-22: every block is logged, and the run carries on.
+          await this.emit({
+            type: 'error', agent, taskId,
+            payload: {
+              kind: 'tool_blocked', message: `Blocked ${event.tool}: ${event.reason}`,
+              errors: event.summary ? [event.summary] : [], source: null,
+            },
           });
         } else if (event.type === 'message') {
           await this.emit({
@@ -225,10 +270,26 @@ class Execution {
         throw new Error(`expected a ${RESULT_KIND[role]} result, got ${result?.kind ?? 'none'}`);
       }
       if (result.kind === 'questions') result = await this.limitQuestions(call, result);
+      if (workspace) await this.commit(workspace, call);
       await this.emit({ type: 'agent_finished', agent, taskId, payload: { callId, role, result } });
     } catch (error) {
       throw new AgentFailure(agent, taskId, error);
     }
+  }
+
+  /** D39: committed before agent_finished, so a finished build always has its commit. */
+  private async commit(workspace: Workspace, call: AgentCall): Promise<void> {
+    const marker = `Relay-Call: ${this.state.runId} ${call.callId}`;
+    const message = `${call.taskId}: ${call.input.task?.title ?? 'build'}\n\n${marker}`;
+    const sha = await workspace.commitAll(call.cwd, message, marker);
+    if (!sha) throw new Error('The Builder changed nothing, so there is nothing to commit');
+    await this.emit({
+      type: 'message', agent: 'engine', taskId: call.taskId,
+      payload: {
+        callId: call.callId, kind: 'note', question: null,
+        text: `Committed ${sha.slice(0, 7)} on relay/integration`,
+      },
+    });
   }
 
   /** D21: extra questions are dropped, and the log says so. */
@@ -299,31 +360,67 @@ class Execution {
     });
   }
 
+  /** What tasks.json holds, if it differs from the accepted plan. Spacing doesn't count. */
+  private async unusedEdit(): Promise<string | null> {
+    const text = await this.deps.store.readText(join(planDirOf(this.state.targetDir), 'tasks.json'));
+    try {
+      const edited: unknown = JSON.parse((text ?? '').replace(/^\uFEFF/, ''));
+      if (isDeepStrictEqual(edited, this.state.planning.graph)) return null;
+    } catch {
+      // A file that can't be read also differs.
+    }
+    return text ?? '(missing)';
+  }
+
+  /** D37: approving an edit that was never reloaded warns, then asks again. */
+  private async reviewPlan(signal: AbortSignal): Promise<'approve' | 'reject' | 'reload'> {
+    let warnedAbout: string | null = null;
+    for (;;) {
+      const { graph, planMarkdown, reloadErrors } = this.state.planning;
+      const decision = await this.deps.operator.reviewPlan(
+        {
+          graph: graph!, planMarkdown, errors: reloadErrors,
+          planDir: planDirOf(this.state.targetDir), unusedEdit: warnedAbout !== null,
+        },
+        signal,
+      );
+      if (decision !== 'approve') return decision;
+      const edit = await this.unusedEdit();
+      if (edit === null || edit === warnedAbout) return decision;
+      warnedAbout = edit;
+      await this.emit({
+        type: 'message', agent: 'engine', taskId: null,
+        payload: {
+          callId: null, kind: 'note', question: null,
+          text: 'tasks.json was changed but not reloaded, so approving would ignore the change',
+        },
+      });
+    }
+  }
+
   private async ask(action: PromptAction): Promise<void> {
     const operator = this.deps.operator;
     const state = this.state;
 
+    const signal = this.abort.signal;
     if (action.kind === 'ask_question') {
       const questions = state.analysis.questions ?? [];
       const question = questions[action.index] as string;
-      const answer = await operator.askQuestion({ question, index: action.index, total: questions.length });
+      const view = { question, index: action.index, total: questions.length };
+      const answer = await operator.askQuestion(view, signal);
       await this.emit({
         type: 'message', agent: 'operator', taskId: null,
         payload: { callId: null, kind: 'answer', text: answer, question },
       });
     } else if (action.kind === 'ask_plan_gate') {
-      const { graph, planMarkdown, reloadErrors } = state.planning;
-      const decision = await operator.reviewPlan({
-        graph: graph!, planMarkdown, errors: reloadErrors, planDir: planDirOf(state.targetDir),
-      });
+      const decision = await this.reviewPlan(signal);
       await this.emit(gateDraft({ gate: 'plan', decision }));
       if (decision === 'reload' && !this.closed) await this.reloadPlan();
     } else if (action.kind === 'ask_needs_human') {
       const task = state.tasks[action.taskId]!;
       const canRetry = !task.retryUsed;
-      const decision = await operator.resolveNeedsHuman({
-        taskId: task.id, title: task.title, history: task.history, canRetry,
-      });
+      const view = { taskId: task.id, title: task.title, history: task.history, canRetry };
+      const decision = await operator.resolveNeedsHuman(view, signal);
       if (decision.action === 'retry' && !canRetry) {
         throw new Error(`Retry is not available for ${task.id}: it has already been used`);
       }
@@ -331,7 +428,7 @@ class Execution {
       await this.emit(gateDraft({ gate: 'needs_human', decision: decision.action, note }, 'operator', task.id));
     } else {
       const summary = finalSummary(state);
-      const decision = await operator.reviewFinal(summary);
+      const decision = await operator.reviewFinal(summary, signal);
       const { needsHuman, blocked } = summary;
       await this.emit(gateDraft({ gate: 'final', decision, needsHuman, blocked }));
     }
@@ -367,19 +464,34 @@ function defaultRunId(now: Date): string {
   return `${stamp}-${randomBytes(2).toString('hex')}`;
 }
 
-export async function startRun(
-  options: { specPath: string; targetDir: string; demo?: boolean },
-  deps: EngineDeps,
-): Promise<RunResult> {
+export interface StartOptions {
+  specPath: string;
+  targetDir: string;
+  demo?: boolean;
+  /** first_task is a real run in Phase 2: one build at a time, stopping after the first (D33). */
+  scope?: 'all' | 'first_task';
+  cliVersion?: string;
+}
+
+function workspaceFor(deps: EngineDeps): Workspace {
+  if (!deps.workspace) throw new Error('A real run needs a Git workspace');
+  return deps.workspace;
+}
+
+export async function startRun(options: StartOptions, deps: EngineDeps): Promise<RunResult> {
   const targetDir = resolve(options.targetDir);
   const specPath = resolve(options.specPath);
+  const scope = options.scope ?? 'all';
 
   // Everything that can be wrong with the inputs is checked before anything is written.
   const spec = await deps.store.readText(specPath);
   if (spec === null) throw new Error(`Spec not found: ${specPath}`);
   const criteria = extractAcceptanceCriteria(spec);
-  const config = loadConfig({ relayRoot: deps.relayRoot, targetDir });
+  const loaded = loadConfig({ relayRoot: deps.relayRoot, targetDir });
+  const config = scope === 'first_task' ? { ...loaded, maxParallel: 1 } : loaded;
   const agents = loadRequiredAgents(deps.relayRoot, targetDir);
+  const workspace = scope === 'first_task' ? workspaceFor(deps) : null;
+  await workspace?.checkStartable(targetDir);
 
   const now = deps.clock?.() ?? new Date();
   const runId = deps.newRunId?.() ?? defaultRunId(now);
@@ -388,10 +500,19 @@ export async function startRun(
     throw new Error(`Run ${runId} already exists in ${runDir}`);
   }
 
+  await workspace?.hideRelayFolder(targetDir);
+  // D40: a copy that stays the same for the whole run, in a place every agent can read.
+  const agentSpecPath = join(runDir, 'spec.md');
+  await deps.store.writeText(agentSpecPath, spec);
+  const claudeMd = (await deps.store.readText(join(targetDir, 'CLAUDE.md'))) !== null;
+
   const log = new RunLog(deps.store, runDir);
   await log.append({
     ts: now.toISOString(), agent: 'engine', taskId: null, type: 'run_started',
-    payload: { runId, specPath, targetDir, demo: options.demo ?? false, criteria, config },
+    payload: {
+      runId, specPath, targetDir, demo: options.demo ?? false, scope,
+      cliVersion: options.cliVersion ?? null, agentSpecPath, claudeMd, criteria, config,
+    },
   });
   return execute(log, deps, agents);
 }
@@ -405,11 +526,26 @@ export async function resumeRun(
   deps: EngineDeps,
 ): Promise<RunResult> {
   const targetDir = resolve(options.targetDir);
-  const log = await RunLog.open(deps.store, runDirOf(targetDir, options.runId));
+  const runDir = runDirOf(targetDir, options.runId);
+  const saved = await readRunState(deps.store, runDir);
   const agents = loadRequiredAgents(deps.relayRoot, targetDir);
+  // Checked before the log is touched, so a refusal changes nothing.
+  if (saved.scope === 'first_task' && saved.status !== 'finished') {
+    await workspaceFor(deps).checkResumable(targetDir, { builderStarted: saved.builderStarted });
+  }
+
+  const log = await RunLog.open(deps.store, runDir);
   if (log.state.status !== 'finished') {
     const ts = (deps.clock?.() ?? new Date()).toISOString();
     await log.append({ ts, agent: 'engine', taskId: null, type: 'run_resumed', payload: {} });
   }
   return execute(log, deps, agents);
+}
+
+/** A run's state, read from its events without changing anything. */
+export async function readRunState(store: Store, runDir: string): Promise<RunState> {
+  const path = join(runDir, EVENTS_FILE);
+  const { events } = parseEventLog((await store.readText(path)) ?? '');
+  if (events.length === 0) throw new Error(`No events to resume from in ${path}`);
+  return replay(events);
 }

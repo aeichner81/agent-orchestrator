@@ -40,7 +40,35 @@ const DNS_QUERIES = [
   'resolveSrv', 'resolveTxt', 'reverse',
 ];
 
-export function installTrap(): void {
+// D36: Git subcommands that stay on this machine. Anything that can reach a remote is absent.
+const LOCAL_GIT = new Set([
+  'init', 'status', 'add', 'commit', 'switch', 'checkout', 'branch', 'rev-parse', 'merge-base',
+  'log', 'show', 'diff', 'config', 'for-each-ref', 'show-ref', 'symbolic-ref', 'rev-list',
+  '--version',
+]);
+const SAFE_SETTINGS =
+  /^(core\.hooksPath|core\.fsmonitor|core\.autocrlf|commit\.gpgsign|user\.name|user\.email)=/;
+
+function isLocalGit(file: unknown, args: unknown): boolean {
+  if (file !== 'git' || !Array.isArray(args)) return false;
+  let i = 0;
+  while (args[i] === '-c' || args[i] === '-C') {
+    if (args[i] === '-c' && !SAFE_SETTINGS.test(String(args[i + 1]))) return false;
+    i += 2;
+  }
+  return LOCAL_GIT.has(String(args[i]));
+}
+
+function allowLocalGit(target: Record<string, unknown>, names: string[]): void {
+  for (const name of names) {
+    const original = target[name] as (...args: unknown[]) => unknown;
+    const refuse = blocker(`child_process.${name}`);
+    target[name] = (...args: unknown[]) =>
+      isLocalGit(args[0], args[1]) ? original(...args) : refuse();
+  }
+}
+
+export function installTrap(options: { allowLocalGit?: boolean } = {}): void {
   const dns = require('node:dns');
   const net = require('node:net');
   const childProcess = require('node:child_process');
@@ -58,9 +86,10 @@ export function installTrap(): void {
   block(dns.promises, 'dns.promises', DNS_QUERIES);
   block(dns.Resolver.prototype, 'dns.Resolver', DNS_QUERIES);
   block(dns.promises.Resolver.prototype, 'dns.promises.Resolver', DNS_QUERIES);
-  block(childProcess, 'child_process', [
-    'spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork',
-  ]);
+  const starters = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'];
+  const forGit = options.allowLocalGit ? ['execFile', 'execFileSync'] : [];
+  allowLocalGit(childProcess, forGit);
+  block(childProcess, 'child_process', starters.filter((name) => !forGit.includes(name)));
 
   // Makes `import { spawn } from 'node:child_process'` see the patched functions too.
   syncBuiltinESMExports();

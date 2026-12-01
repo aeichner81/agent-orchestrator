@@ -144,8 +144,20 @@ const statusDraft = (taskId: string, status: TaskStatus): Draft => ({
   type: 'task_status', agent: 'engine', taskId, payload: { status },
 });
 
+function builtMessage(built: TaskState, tasks: TaskState[]): string {
+  const waiting = tasks.filter((t) => t.id !== built.id).map((t) => t.id);
+  return (
+    `Built ${built.id} ("${built.title}") and committed it on relay/integration. ` +
+    'It has not been tested or reviewed: those agents arrive in Phase 3. ' +
+    `Not started: ${waiting.join(', ') || 'none'}.`
+  );
+}
+
 function execution(state: RunState): Action[] {
   const tasks = tasksOf(state);
+
+  const built = tasks.find((t) => t.step.kind === 'built');
+  if (built) return [{ kind: 'finish', outcome: 'built_one_task', message: builtMessage(built, tasks) }];
 
   for (const task of tasks) {
     const action = bookkeeping(task);

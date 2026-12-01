@@ -16,6 +16,10 @@ export const started = (): RelayEvent =>
     specPath: 'SPEC.md',
     targetDir: '/target',
     demo: true,
+    scope: 'all',
+    cliVersion: null,
+    agentSpecPath: '/target/.relay/runs/r1/spec.md',
+    claudeMd: false,
     criteria: ['AC-1'],
     config: DEFAULT_CONFIG,
   });
@@ -51,7 +55,7 @@ export function oneOfEach(): RelayEvent[] {
     ev('verdict', { callId: 'tester:T1:1', role: 'tester', verdict: 'pass', details: [], round: 1 }, 'tester:T1', 'T1'),
     ev('merge', { callId: 'integrator:T1:1', branch: 'relay/task-T1', into: 'relay/integration' }, 'integrator:T1', 'T1'),
     ev('error', { kind: 'agent_failed', message: 'boom', errors: [], source: null }),
-    ev('run_paused', { reason: 'budget', spentUsd: 26, capUsd: 25 }),
+    ev('run_paused', { kind: 'budget', reason: 'over the cap', spentUsd: 26, capUsd: 25 }),
     ev('run_resumed', {}),
     ev('run_finished', { outcome: 'completed', message: null }),
   ];

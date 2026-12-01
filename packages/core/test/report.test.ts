@@ -19,6 +19,7 @@ function fixedEvents(): RelayEvent[] {
   return [
     ev('run_started', {
       runId: 'r-42', specPath: 'SPEC.md', targetDir: '/t', demo: false, criteria: ['AC-1'], config: DEFAULT_CONFIG,
+      scope: 'all', cliVersion: null, agentSpecPath: '/t/spec.md', claudeMd: false,
     }, 'engine', null, at(0)),
     ev('plan_accepted', {
       graph: { tasks: [task('T1', { title: 'Add | split' }), task('T2', { title: 'Round' })] },

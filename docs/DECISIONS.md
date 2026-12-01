@@ -33,3 +33,9 @@
 | D29 | 2026-11-28 | Task IDs may contain only letters, digits, `_` and `-` | Agreed | They become branch names (`relay/task-<id>`). Part of the task-graph schema (AC-12) |
 | D30 | 2026-11-28 | An agent file's `name` must match its file name. Unknown keys in agent frontmatter and `relay.config.json` are rejected | Agreed | Makes overriding by file unambiguous (AC-30) and catches typos (AC-31) |
 | D31 | 2026-11-28 | Vitest 4.1, Vite 7, TypeScript 5.9, ESLint 10. Minimum Node 20.19 | Agreed | Vitest 5 needs Node 22, and typescript-eslint doesn't support TypeScript 7 yet. npm 11.5.1 crashes resolving these without a lockfile, so the lockfile was created with `npx npm@11.21.3 install` |
+| D44 | 2026-11-29 | Blocks are read from the CLI's output stream. The hook writes no block log of its own, which the approved plan had mentioned | Agreed | RESEARCH section 12 shows the stream and `permission_denials` hold every block, so there is no extra file to protect |
+| D45 | 2026-11-29 | Each Relay commit carries `Relay-Call: <run-id> <call-id>`. If a Builder changes nothing but that commit exists, the call counts as done | Agreed | Without this, a run killed between the commit and `agent_finished` could never resume (D39) |
+| D46 | 2026-11-29 | Ctrl+C stops the agents and records nothing. The log stays as it was, and `resume` continues | Agreed | `run_paused` is only for the budget, a failed call or a usage limit |
+| D47 | 2026-11-29 | Relay needs Claude Code 2.1.328 or later, the version the guard was checked on | Agreed | An older CLI might ignore `onFailure`, and the hook would then fail open |
+| D48 | 2026-11-29 | Besides the Git Bash path, `CLAUDE_CONFIG_DIR` is also kept in the agent environment (adds to D41) | Agreed | It says where the operator's sign-in is |
+| D49 | 2026-11-29 | Agents get no bare `Read`, `Write`, `Edit` or `Bash` allow rule | Agreed | A bare rule reaches outside the repo. Reads inside it need no rule in `dontAsk` mode |

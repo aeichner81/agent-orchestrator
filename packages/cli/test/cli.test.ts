@@ -122,21 +122,21 @@ describe('AC-1: relay run --demo', () => {
     expect(readdirSync(join(repo, '.relay', 'runs'))).toHaveLength(2);
   });
 
-  it('returns 1 when the run does not complete', async () => {
+  it('returns 2 when an agent call fails and the run pauses (D32)', async () => {
     const repo = tempDir();
     // The demo's answers don't cover a spec with an extra criterion.
     const spec = put(repo, 'other.md', '- AC-1: a\n- AC-99: b\n');
     const cli = io(repo);
-    expect(await main(['run', '--demo', '--spec', spec], cli)).toBe(1);
+    expect(await main(['run', '--demo', '--spec', spec], cli)).toBe(2);
     expect(cli.text()).toMatch(/AC-99/);
   });
 });
 
 describe('command-line errors', () => {
   it.each([
-    [['run'], /Phase 2.*--demo/s],
-    [['run', '--spec', 'SPEC.md'], /Phase 2/],
-    [['resume', 'abc'], /Phase 4/],
+    [['run'], /--spec.*--demo/s],
+    [['run', '--spec', 'SPEC.md'], /spec not found/i],
+    [['resume', 'abc'], /no events/i],
     [['ui'], /Phase 5/],
     [['dance'], /unknown command.*dance/i],
     [['run', '--demo', '--fast'], /--fast/],

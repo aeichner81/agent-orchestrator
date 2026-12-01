@@ -1,11 +1,12 @@
-# Handoff: status as of 2026-11-29
+# Handoff: status as of 2026-12-01
 
 This note lets a new session continue from where the last one stopped.
 
 ## Where things are
 - Phase 1 is merged into `main` (pull request #1, `de57288`), and CI passed there.
-- **Phase 2 is built** on the local `phase-2` branch. Nothing is committed or pushed.
-- Plan and decisions: `docs/PLAN.md`, `docs/DECISIONS.md` (D32-D49 agreed), spec revision 3 (Q11-Q16).
+- Phase 2 is merged into `main` (pull request #2, `e1d4f37`), and CI passed on the pull request.
+- Phase 3 is planned and approved (full real run with Tester and Reviewer, Gate 2, budget prompt). Work is on the `phase-3` branch.
+- Plan and decisions: `docs/PLAN.md`, `docs/DECISIONS.md` (D32-D49 agreed), spec revision 3 (Q11-Q16). These Phase 2 records were first lost, and rebuilt on 2026-12-01 from the plan and the owner's answers.
 
 ## What Phase 2 added
 - `ClaudeCodeRunner` (headless `claude -p`) for the Analyst, Planner and Builder.
@@ -38,8 +39,7 @@ This note lets a new session continue from where the last one stopped.
 
 ## Next steps
 1. The owner does a real run and reviews.
-2. Commit, push and open a pull request when the owner asks.
-3. Plan Phase 3 in plan mode.
+2. Build Phase 3 from the approved plan.
 
 ## For later phases
 - Phase 3 must add Tester and Reviewer rules to the guard (today only the Builder may write or run), their tool lists and result schemas in `runners/claude/args.ts`, and `parse.ts`.

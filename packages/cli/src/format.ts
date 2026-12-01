@@ -1,7 +1,23 @@
-import { describeRejection, type FinalSummary, type NeedsHumanView, type PlanView } from '@agent-relay/core';
+import {
+  describeRejection, type BudgetView, type FinalSummary, type NeedsHumanView, type PlanView,
+} from '@agent-relay/core';
 import { join } from 'node:path';
 
 const list = (items: string[]) => items.join(', ') || 'none';
+
+function firstLine(text: string): string {
+  const line = text.split('\n').find((l) => l.trim()) ?? '';
+  return line.length > 100 ? `${line.slice(0, 97)}...` : line;
+}
+
+export function formatBudget(view: BudgetView): string {
+  return [
+    '',
+    'Budget limit reached',
+    view.reason,
+    `Estimated cost so far: $${view.spentUsd.toFixed(2)} (estimated equivalent API cost)`,
+  ].join('\n');
+}
 
 export function formatPlan(view: PlanView): string {
   const tasks = view.graph.tasks.map((t) =>
@@ -48,7 +64,10 @@ export function formatNeedsHuman(view: NeedsHumanView): string {
 export function formatSummary(summary: FinalSummary): string {
   const tasks = summary.tasks.map((t) => {
     const status = t.skipped ? 'needs human (skipped)' : t.status.replace('_', ' ');
-    return `  ${t.id} ${t.title}: ${status}, ${t.rounds} round${t.rounds === 1 ? '' : 's'}`;
+    const head = `  ${t.id} ${t.title}: ${status}, ${t.rounds} round${t.rounds === 1 ? '' : 's'}`;
+    const test = t.test ? [`      tests: ${t.test.passed ? 'passed' : 'FAILED'} - ${firstLine(t.test.report)}`] : [];
+    const changes = t.diff ? [`      changes: ${t.diff}`] : [];
+    return [head, ...test, ...changes].join('\n');
   });
   return [
     '',
@@ -57,6 +76,12 @@ export function formatSummary(summary: FinalSummary): string {
     `Needs a human: ${list(summary.needsHuman)}`,
     `Blocked: ${list(summary.blocked)}`,
     `Estimated cost: $${summary.costUsd.toFixed(2)} (estimated equivalent API cost)`,
-    'Relay records your decision but does not merge anything yet. Merging arrives in Phase 3.',
+    ...(summary.mergeCommand
+      ? [
+          '',
+          'Relay never merges or pushes. When you are happy with the result, run this in the target repo:',
+          `  ${summary.mergeCommand}`,
+        ]
+      : []),
   ].join('\n');
 }

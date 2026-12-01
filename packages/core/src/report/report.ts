@@ -1,6 +1,7 @@
 // REPORT.md, built from the events alone (AC-28). Dollar figures are always labelled as estimates.
 import { replay, roundsOf, type RunState, type TaskState } from '../events/reducer.js';
 import type { EventOf, RelayEvent } from '../events/types.js';
+import { INTEGRATION_BRANCH } from '../git/workspace.js';
 
 const money = (usd: number) => `$${usd.toFixed(2)}`;
 const cell = (text: string) => text.replaceAll('|', '\\|').replace(/\r?\n/g, ' ');
@@ -65,6 +66,8 @@ function summary(state: RunState, events: RelayEvent[]): string {
     `- Started: ${state.startedAt}`,
     `- Duration: ${duration(state.startedAt, state.updatedAt)}`,
     `- Estimated cost: ${money(state.cost.totalUsd)}`,
+    // D50: the work is on relay/integration and the operator decides about the merge.
+    ...(state.integrate === 'skip' ? [`- Merge: \`git merge ${INTEGRATION_BRANCH}\` (Relay never merges or pushes)`] : []),
   ].join('\n');
 }
 
@@ -77,6 +80,15 @@ function taskTable(tasks: TaskState[]): string {
       return row(t.id, t.title, status, roundsOf(t));
     }),
   );
+}
+
+function lastTests(tasks: TaskState[]): string {
+  const lines = tasks.flatMap((t) => {
+    if (!t.lastTest) return [];
+    const first = t.lastTest.report.split('\n').find((l) => l.trim()) ?? '';
+    return [`- ${t.id}: ${t.lastTest.passed ? 'passed' : 'FAILED'} - ${cell(first)}`];
+  });
+  return lines.join('\n') || 'None. No task was tested.';
 }
 
 function timeline(events: RelayEvent[]): string {
@@ -153,6 +165,7 @@ export function buildReport(events: RelayEvent[]): string {
     ['Timeline', timeline(events)],
     ['Handoffs', handoffs(events)],
     ['Rejections', rejections(tasks)],
+    ['Last test result', lastTests(tasks)],
     ['Cost per agent', costs(state)],
     ['Lessons', lessons(state, tasks)],
   ];

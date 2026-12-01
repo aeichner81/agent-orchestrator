@@ -8,6 +8,8 @@ const GuardConfigSchema = z.strictObject({
   role: AgentRoleSchema,
   root: z.string().min(1),
   protectedPaths: z.array(z.string()),
+  testPaths: z.array(z.string()),
+  testCommand: z.string(),
 });
 export type GuardConfig = z.infer<typeof GuardConfigSchema>;
 

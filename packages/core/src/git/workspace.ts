@@ -10,6 +10,14 @@ export const INTEGRATION_BRANCH = 'relay/integration';
 /** Settings in a target whose hooks or servers would run without a trust prompt (D42). */
 const TARGET_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json', '.mcp.json'];
 
+/** What a task changed on relay/integration, for the Reviewer and the Gate 2 summary. */
+export interface WorkspaceDiff {
+  /** For example "2 files changed, 9 insertions(+)". Empty when the task changed nothing. */
+  summary: string;
+  stat: string;
+  patch: string;
+}
+
 /** What a real run needs from the target repo. */
 export interface Workspace {
   /** Throws, having changed nothing, unless a run can start here. */
@@ -25,6 +33,8 @@ export interface Workspace {
    * resume. Otherwise it returns null.
    */
   commitAll(dir: string, message: string, marker: string): Promise<string | null>;
+  /** Everything the commits that carry this task's Relay-Task line changed (D55). */
+  diffFor(dir: string, taskId: string): Promise<WorkspaceDiff>;
 }
 
 interface GitResult {
@@ -136,6 +146,25 @@ export class GitWorkspace implements Workspace {
     if ((await this.currentBranch(dir)) === INTEGRATION_BRANCH) return;
     const create = (await this.branchExists(dir)) ? [] : ['-c'];
     await this.git(dir, 'switch', ...create, INTEGRATION_BRANCH);
+  }
+
+  async diffFor(dir: string, taskId: string): Promise<WorkspaceDiff> {
+    // Task IDs hold only letters, digits, _ and - (D29), so the pattern is safe.
+    const found = await this.git(
+      dir, 'log', '--format=%H', '--extended-regexp', `--grep=^Relay-Task: ${taskId}$`, INTEGRATION_BRANCH,
+    );
+    const commits = found.split('\n').map((line) => line.trim()).filter(Boolean);
+    const newest = commits[0];
+    const oldest = commits.at(-1);
+    if (!newest || !oldest) return { summary: '', stat: '', patch: '' };
+    // No external diff or text conversion program may run (D39).
+    const base = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', `${oldest}^`, newest];
+    const [summary, stat, patch] = await Promise.all([
+      this.git(dir, ...base.slice(0, 1), '--shortstat', ...base.slice(1)),
+      this.git(dir, ...base.slice(0, 1), '--stat', ...base.slice(1)),
+      this.git(dir, ...base),
+    ]);
+    return { summary: summary.trim(), stat: stat.trimEnd(), patch };
   }
 
   async commitAll(dir: string, message: string, marker: string): Promise<string | null> {

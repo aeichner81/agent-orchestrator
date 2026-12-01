@@ -125,7 +125,7 @@ export class ClaudeCodeRunner implements Runner {
     if (!existsSync(hookScript)) {
       throw new Error(`The guard hook was not found at ${hookScript}. Run: npm run build`);
     }
-    const config = encodeGuardConfig({ role: 'builder', root: cwd, protectedPaths: [] });
+    const config = encodeGuardConfig({ role: 'builder', root: cwd, protectedPaths: [], testPaths: [], testCommand: '' });
     const probe = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push' } });
     const result = await this.capture(process.execPath, [hookScript, config], cwd, probe);
     if (result.exitCode !== 0 || !result.stdout.includes('"deny"')) {

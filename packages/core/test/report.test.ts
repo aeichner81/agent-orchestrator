@@ -142,3 +142,39 @@ describe('the report is written when a run ends or pauses', () => {
     expect(report).toMatch(/reached its cap of \$2\.00/);
   });
 });
+
+describe('a real run (AC-20 as amended, D50)', () => {
+  const realEvents = (): RelayEvent[] =>
+    fixedEvents().map((e) =>
+      e.type === 'run_started' ? { ...e, payload: { ...e.payload, demo: false, integrate: 'skip' as const } } : e,
+    );
+
+  it('shows the merge command, and says Relay does not run it', () => {
+    const report = buildReport(realEvents());
+    expect(report).toMatch(/- Merge: `git merge relay\/integration` \(Relay never merges or pushes\)/);
+  });
+
+  it('has no merge line in a demo run', () => {
+    expect(buildReport(fixedEvents())).not.toMatch(/git merge/);
+  });
+
+  it('gives each task\'s last test result', () => {
+    const tests = section(buildReport(fixedEvents()), 'Last test result');
+    expect(tests).toMatch(/T2: FAILED - expected 2\.50/);
+    expect(tests).not.toMatch(/T1/);
+  });
+
+  it('shows a pass after a fail when the Builder fixed it', () => {
+    const events = fixedEvents();
+    events.splice(events.length - 1, 0,
+      ev('verdict', { callId: 'z', role: 'tester', verdict: 'pass', details: ['all 5 pass'], round: 3 }, 'tester:T2', 'T2', at(70)));
+    expect(section(buildReport(events), 'Last test result')).toMatch(/T2: passed - all 5 pass/);
+  });
+
+  it('says so when no task was tested', () => {
+    const events = fixedEvents().filter(
+      (e) => !(e.type === 'verdict' && e.payload.role === 'tester') && !(e.type === 'handoff' && e.payload.from.startsWith('tester')),
+    );
+    expect(section(buildReport(events), 'Last test result')).toMatch(/none/i);
+  });
+});

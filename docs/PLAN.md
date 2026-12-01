@@ -60,13 +60,13 @@ Each phase ends with tests, lint and build passing, a summary, and a stop for yo
 - **You can run:** `relay run --spec fixtures/sample-spec/SPEC.md --repo <scratch-repo>` and watch it answer questions, plan and build task 1.
 - **Also built in Phase 2 (D32-D43, spec Q11-Q16):** the guard hook (AC-5 for `git push` and outside edits, AC-22, and the Analyst, Planner and Builder parts of AC-23). Pause on any failed call, and `relay resume` (AC-6, AC-27). The dirty-repo refusal (AC-25), the `relay/integration` branch rules and engine commits (AC-21, AC-26 in part). A warning for an unreloaded plan edit (AC-13). A `test/git/` group that may run local Git only. A run ends with outcome `built_one_task`.
 
-### Phase 3: Tester and Reviewer loop, gates, budgets, guardrails, AgentSdkRunner
+### Phase 3: Tester and Reviewer loop, gates, budgets, guardrails
 - Tester (test files only) and Reviewer (read-only) agents. Failure reports and numbered review points go back to the Builder.
 - Gate 1 (approve, or edit-and-re-run, or reject) and Gate 2 (summary of tasks, rounds, cost, tests and diff stats; the operator merges, Relay never pushes).
 - Budget caps per call and per run, which pause at a safe point and ask the operator.
 - Guard: **built in Phase 2** (D34). Phase 3 adds the Tester and Reviewer rules.
 - Dirty-repo refusal and the `relay/*` branch rules: **built in Phase 2** (D38, D39). Phase 3 re-checks them on a full run.
-- `AgentSdkRunner` behind the same interface, sharing the same guard function.
+- The `AgentSdkRunner` moved to its own later phase (D52).
 - **You can run:** a full sequential real run on the sample spec with both gates, and a scripted "agent tries `git push`" test that is blocked, logged, and the run continues.
 
 ### Phase 4: Worktrees, parallel tasks, Integrator, resume
@@ -96,7 +96,8 @@ Each phase ends with tests, lint and build passing, a summary, and a stop for yo
 |---|---|---|
 | 1. Engine, graph, events, FakeRunner | AC-1, AC-2, AC-3, AC-4, AC-6 (engine level), AC-9, AC-11 (fake), AC-12, AC-13, AC-14, AC-15, AC-17, AC-18, AC-27, AC-28 (basic), AC-30, AC-31 | Vitest with the FakeRunner. `relay run --demo`. AC-3 and AC-15 are checked by assertions over the event timeline. AC-9 by a test-setup trap on sockets and child processes. |
 | 2. Real runner, one sequential task | AC-10, AC-11 (real), AC-32, AC-34, AC-33 (ClaudeCodeRunner parser), AC-5 (push, outside edits), AC-6 (resume command), AC-13 (warning), AC-21 and AC-26 (in part), AC-22, AC-23 (Analyst, Planner, Builder), AC-25, AC-27, NFR-6 | Parser tests on recorded stream-json. A manual run on the sample spec. |
-| 3. Test and review loop, gates, budgets, guardrails, SDK runner | AC-20, AC-21 and AC-26 (full run), AC-23 (Tester, Reviewer), AC-24, AC-33 (SDK parser), AC-7 (sequential) | Guard unit tests (including Windows paths). Scripted FakeRunner attempts. A full manual run. |
+| 3. Test and review loop, gates, budgets, guardrails | AC-20 (amended, D50), AC-21 and AC-26 (full run), AC-23 (Tester, Reviewer), AC-24, AC-7 (sequential) | Guard unit tests (including Windows paths). Scripted FakeRunner attempts. A full manual run. |
+| SDK runner (after Phase 3, D52) | AC-33 (SDK parser), AC-34 (SDK branch) | Parser tests on output recorded with an API key, or built from the docs and labelled so. |
 | 4. Worktrees, parallel, Integrator, resume | AC-16, AC-19, AC-6 (real), AC-29, AC-3 (re-checked on a real run), AC-7 (parallel) | Integration tests against a temporary git repo. Manual kill-and-resume. |
 | 5. Live dashboard | AC-35, AC-36, AC-37, AC-38, AC-39 | Component tests on recorded events. Manual check during a live run. |
 | 6. Replay and Pages | AC-40, AC-41, AC-8 | Replay tests on recorded events. Deployed URL. |

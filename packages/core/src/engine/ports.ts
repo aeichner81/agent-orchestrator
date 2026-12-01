@@ -28,11 +28,39 @@ export type NeedsHumanDecision =
   | { action: 'stop' };
 
 export interface FinalSummary {
-  tasks: Array<{ id: string; title: string; status: TaskStatus; skipped: boolean; rounds: number }>;
+  tasks: Array<{
+    id: string;
+    title: string;
+    status: TaskStatus;
+    skipped: boolean;
+    rounds: number;
+    /** The Tester's last report. */
+    test: { passed: boolean; report: string } | null;
+    /** What the task changed, for example '2 files changed, 9 insertions(+)'. Null without Git. */
+    diff: string | null;
+  }>;
   needsHuman: string[];
   blocked: string[];
   costUsd: number;
+  /** What the operator runs to merge the work. Relay never runs it (D50). Null without Git. */
+  mergeCommand: string | null;
 }
+
+/** A cap that paused the run (AC-24). */
+export interface BudgetView {
+  cap: 'run' | 'call_usd' | 'call_turns';
+  reason: string;
+  spentUsd: number;
+  /** The cap that was reached: dollars for the run and call_usd, turns for call_turns. */
+  limit: number;
+  /** Not offered for the run cap, because the cap would still be reached. */
+  canContinue: boolean;
+}
+
+export type BudgetDecision =
+  | { action: 'continue' }
+  | { action: 'raise'; usd?: number; turns?: number }
+  | { action: 'stop' };
 
 /**
  * Everything that needs a person. The engine only ever asks one thing at a time. The signal
@@ -46,6 +74,8 @@ export interface Operator {
   reviewPlan(view: PlanView, signal?: AbortSignal): Promise<'approve' | 'reject' | 'reload'>;
   resolveNeedsHuman(view: NeedsHumanView, signal?: AbortSignal): Promise<NeedsHumanDecision>;
   reviewFinal(summary: FinalSummary, signal?: AbortSignal): Promise<'approve' | 'reject'>;
+  /** Without it, a run that hits a cap stays paused until it is resumed. */
+  resolveBudget?(view: BudgetView, signal?: AbortSignal): Promise<BudgetDecision>;
 }
 
 export interface EngineDeps {

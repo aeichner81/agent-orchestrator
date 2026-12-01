@@ -73,6 +73,7 @@ export class ScriptedOperator implements Operator {
     action: 'skip',
   });
   reviewFinal: Operator['reviewFinal'] = async () => 'approve';
+  resolveBudget?: Operator['resolveBudget'];
 
   constructor(overrides: Partial<Operator> = {}) {
     Object.assign(this, overrides);

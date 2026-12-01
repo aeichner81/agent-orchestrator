@@ -138,6 +138,8 @@ So success means `is_error === false`, never `subtype` alone. Error results stil
 
 **Confirmed with Relay's own command line** (haiku, throwaway repo): `--settings` as inline JSON, a `--json-schema` generated from the zod task graph, allow rules with no bare `Read` (reads inside the folder still ran), the guard blocking `git push` and an outside write, and the allow-list blocking an unlisted command. A call stopped by Relay sends no result line, so **its cost is not known**.
 
+**Tester and Reviewer** (haiku, throwaway repo, checked 2026-12-01 for Phase 3; recordings `tester-scope.jsonl` and `reviewer-readonly.jsonl`): with `--allowedTools "Edit(./test/**)" "Edit(./**/*.test.*)" "Edit(./**/*.spec.*)"`, a `Write` to `test/x.test.js`, to `test/deep/y.test.js` and to a root `z.spec.js` all worked. A `Write` to `src/` and an `Edit` of `src/tip.js` were denied by the mode (`permission_denied`, `decision_reason_type: "mode"`), and the files stayed unchanged. `Bash(npm test)` ran. A Reviewer started with `--tools Read,Grep,Glob` gets `No such tool available: Bash` as a plain tool error, with **no** `permission_denied` message and nothing in `permission_denials`. Both roles returned `structured_output` through `--json-schema` (`{passed, report}` and `{approved, points}`). The Tester's report quoted the test summary lines.
+
 **Environment:** a `claude` started from inside the Claude desktop app inherits `CLAUDE_*` and `ANTHROPIC_*` variables, including `CLAUDE_CODE_SIMPLE`. These checks removed all of them, and the subscription login still worked (`apiKeySource: "none"`).
 
 ## 11. Windows notes (operator is on Windows)

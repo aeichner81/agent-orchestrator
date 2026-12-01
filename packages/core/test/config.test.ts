@@ -25,6 +25,7 @@ describe('loadConfig', () => {
       maxQuestions: 5,
       budget: { maxUsdPerCall: 3, maxUsdPerRun: 25, maxTurnsPerCall: 40 },
       commands: { test: 'npm test', lint: 'npm run lint', build: 'npm run build' },
+      testPaths: ['test/**', 'tests/**', '**/__tests__/**', '**/*.test.*', '**/*.spec.*'],
     });
   });
 

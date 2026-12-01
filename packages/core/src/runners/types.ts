@@ -45,6 +45,10 @@ export interface AgentInput {
   /** Why the last attempt was sent back, plus any note from the operator. */
   feedback: string[];
   planErrors: string[];
+  /** For the Reviewer: what the task changed (D55). The patch may be cut short. */
+  diff?: { summary: string; stat: string; patch: string; truncated: boolean };
+  /** For the Tester: the one command it may run, and the files it may change (D54). */
+  testing?: { command: string; paths: string[] };
 }
 
 export interface AgentCall {
@@ -64,6 +68,8 @@ export interface AgentCall {
   /** Files no agent may change, on top of the guard's own list. */
   protectedPaths: string[];
   commands: RelayConfig['commands'];
+  /** The files a Tester may change (D53). */
+  testPaths: RelayConfig['testPaths'];
   limits: RelayConfig['budget'];
 }
 
@@ -77,6 +83,13 @@ export type RunnerEvent =
 
 /** The subscription usage limit was hit, so the run must pause (NFR-6). */
 export class UsageLimitError extends Error {}
+
+/** A call stopped because it reached its dollar or turn cap (AC-24). Its cost is still reported. */
+export class CallLimitError extends Error {
+  constructor(message: string, readonly cap: 'call_usd' | 'call_turns') {
+    super(message);
+  }
+}
 
 export interface Runner {
   run(call: AgentCall, signal: AbortSignal): AsyncIterable<RunnerEvent>;

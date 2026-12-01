@@ -6,6 +6,8 @@ const config = encodeGuardConfig({
   role: 'builder',
   root: '/home/op/work space/target repo',
   protectedPaths: [],
+  testPaths: [],
+  testCommand: '',
 });
 
 const stdin = (tool_name: string, tool_input: unknown) =>

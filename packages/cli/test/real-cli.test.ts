@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  FakeRunner, parseEventLog, type Runner, type Workspace,
+  CallLimitError, FakeRunner, parseEventLog, type Runner, type Workspace,
 } from '@agent-relay/core';
 import { afterAll, describe, expect, it } from 'vitest';
 import { put, removeTempDirs, REPO_ROOT, tempDir } from '../../core/test/support/tmp.js';
@@ -21,6 +21,7 @@ const workspace = (overrides: Partial<Workspace> = {}): Workspace => ({
   hideRelayFolder: async () => {},
   prepare: async () => {},
   commitAll: async () => 'abcdef1234567890',
+  diffFor: async () => ({ summary: '', stat: '', patch: '' }),
   ...overrides,
 });
 
@@ -67,7 +68,8 @@ function cli(cwd: string, setup: Setup = {}) {
 const runsIn = (repo: string) => readdirSync(join(repo, '.relay', 'runs'));
 const eventsOf = (repo: string) =>
   parseEventLog(readFileSync(join(repo, '.relay', 'runs', runsIn(repo)[0]!, 'events.jsonl'), 'utf8')).events;
-const realRun = (repo: string) => ['run', '--spec', SPEC, '--repo', repo];
+const realRun = (repo: string) => ['run', '--spec', SPEC, '--repo', repo, '--first-task'];
+const fullRun = (repo: string) => ['run', '--spec', SPEC, '--repo', repo];
 
 const failingBuilder = (): Runner => {
   const fake = new FakeRunner(demo);
@@ -150,7 +152,7 @@ describe('relay run --spec', () => {
   });
 
   it.each([
-    ['sdk', /Phase 3/],
+    ['sdk', /later phase/],
     ['fake', /--demo/],
   ])('refuses runner "%s" (AC-34)', async (runner, message) => {
     const repo = tempDir();
@@ -258,5 +260,160 @@ describe('relay resume (AC-6)', () => {
     expect(await main(argv, run.io)).toBe(1);
     expect(run.text()).toMatch(message);
     expect(existsSync(join(repo, '.relay'))).toBe(false);
+  });
+});
+
+describe('relay run --spec runs every task by default (D57)', () => {
+  const QUESTIONS = ['half up', 'first people'];
+
+  it('builds, tests and reviews each task, ends completed and exits 0 (AC-7)', async () => {
+    const repo = tempDir();
+    const run = cli(repo, { replies: [...QUESTIONS, 'a', 'a'] });
+    expect(await main(fullRun(repo), run.io)).toBe(0);
+    expect(run.replies).toEqual([]);
+    expect(eventsOf(repo)[0]).toMatchObject({ type: 'run_started', payload: { scope: 'all', integrate: 'skip' } });
+    expect(run.text()).toMatch(/: completed/);
+    const done = eventsOf(repo).filter((e) => e.type === 'task_status' && e.payload.status === 'done');
+    expect(done).toHaveLength(4);
+    expect(run.text()).toMatch(/> tester: T1/);
+    expect(run.text()).toMatch(/> reviewer: T1/);
+  });
+
+  it('shows what each task changed, its tests and the merge command at Gate 2, and merges nothing (AC-20, D50)', async () => {
+    const repo = tempDir();
+    const run = cli(repo, {
+      replies: [...QUESTIONS, 'a', 'a'],
+      workspace: workspace({ diffFor: async () => ({ summary: '3 files changed, 40 insertions(+)', stat: '', patch: 'x' }) }),
+    });
+    await main(fullRun(repo), run.io);
+    const text = run.text();
+    expect(text).toMatch(/Final review \(Gate 2\)/);
+    expect(text).toMatch(/T1 .*: done, 1 round[\s\S]*tests: passed[\s\S]*changes: 3 files changed, 40 insertions\(\+\)/);
+    expect(text).toMatch(/Relay never merges or pushes/);
+    expect(text).toMatch(/\n\s+git merge relay\/integration\n/);
+    expect(text).not.toMatch(/arrives in Phase 3/);
+  });
+
+  it('has no merge command in a demo run', async () => {
+    const repo = tempDir();
+    const run = cli(repo, { replies: ['a'] });
+    await main(['run', '--demo', '--repo', repo], run.io);
+    expect(run.text()).toMatch(/Final review \(Gate 2\)/);
+    expect(run.text()).not.toMatch(/git merge/);
+  });
+
+  it('keeps --first-task as a cheap trial', async () => {
+    const repo = tempDir();
+    const run = cli(repo);
+    expect(await main(fullRun(repo).concat('--first-task'), run.io)).toBe(0);
+    expect(run.text()).toMatch(/built_one_task/);
+  });
+});
+
+describe('the budget prompt (AC-24, D56)', () => {
+  const QUESTIONS = ['half up', 'first people'];
+  const costly = (usd: number): Runner => {
+    const fake = new FakeRunner(demo);
+    return {
+      async *run(call, signal) {
+        if (call.role === 'analyst') yield { type: 'cost_update', costUsd: usd, inputTokens: 1, outputTokens: 1 };
+        yield* fake.run(call, signal);
+      },
+    };
+  };
+  const capHit = (error: Error): Runner => {
+    const fake = new FakeRunner(demo);
+    let failed = false;
+    return {
+      async *run(call, signal) {
+        if (call.role === 'builder' && !failed) {
+          failed = true;
+          throw error;
+        }
+        yield* fake.run(call, signal);
+      },
+    };
+  };
+  function recording(replies: string[]) {
+    const prompts: string[] = [];
+    return { prompts, ask: async (prompt: string) => {
+      prompts.push(prompt);
+      const reply = replies.shift();
+      if (reply === undefined) throw new Error(`Ran out of replies at: ${prompt}`);
+      return reply;
+    } };
+  }
+
+  it('offers raise or stop, not continue, at the run cap, and carries on after a raise', async () => {
+    const repo = tempDir();
+    const { ask, prompts } = recording([...QUESTIONS, 'r', '100', 'a', 'a']);
+    const run = cli(repo, { runner: costly(30), ask });
+    expect(await main(fullRun(repo), run.io)).toBe(0);
+    const budget = prompts.find((p) => /\[r\]aise/i.test(p))!;
+    expect(budget).not.toMatch(/continue/i);
+    expect(run.text()).toMatch(/cap of \$25\.00/);
+    expect(eventsOf(repo).filter((e) => e.type === 'run_resumed')[0]).toMatchObject({ payload: { raise: { runUsd: 100 } } });
+    expect(run.text()).toMatch(/: completed/);
+  });
+
+  it('asks again for a number that gives no more room', async () => {
+    const repo = tempDir();
+    const { ask } = recording([...QUESTIONS, 'r', 'abc', '10', '100', 'a', 'a']);
+    const run = cli(repo, { runner: costly(30), ask });
+    expect(await main(fullRun(repo), run.io)).toBe(0);
+    expect(run.text()).toMatch(/must be a number above \$30\.\d\d/);
+  });
+
+  it('stops the run when asked to', async () => {
+    const repo = tempDir();
+    const { ask } = recording([...QUESTIONS, 's']);
+    const run = cli(repo, { runner: costly(30), ask });
+    expect(await main(fullRun(repo), run.io)).toBe(1);
+    expect(run.text()).toMatch(/: stopped/);
+    expect(eventsOf(repo).map((e) => e.type)).not.toContain('run_resumed');
+  });
+
+  it('offers continue when a call runs out of dollars, and runs it again', async () => {
+    const repo = tempDir();
+    const { ask, prompts } = recording([...QUESTIONS, 'a', 'c', 'a']);
+    const run = cli(repo, { runner: capHit(new CallLimitError('claude reported an error: the budget was reached', 'call_usd')), ask });
+    expect(await main(fullRun(repo), run.io)).toBe(0);
+    expect(prompts.find((p) => /\[r\]aise/i.test(p))).toMatch(/\[c\]ontinue/);
+    expect(eventsOf(repo).filter((e) => e.type === 'run_resumed')[0]).toMatchObject({ payload: {} });
+  });
+
+  it('asks for turns, not dollars, when a call runs out of turns', async () => {
+    const repo = tempDir();
+    const { ask, prompts } = recording([...QUESTIONS, 'a', 'r', '90', 'a']);
+    const run = cli(repo, { runner: capHit(new CallLimitError('claude reported an error: too many turns', 'call_turns')), ask });
+    expect(await main(fullRun(repo), run.io)).toBe(0);
+    expect(prompts.some((p) => /turns/i.test(p))).toBe(true);
+    expect(eventsOf(repo).filter((e) => e.type === 'run_resumed')[0]).toMatchObject({ payload: { raise: { callTurns: 90 } } });
+  });
+
+  it('drops the question on Ctrl+C, and relay resume asks it again', async () => {
+    const repo = tempDir();
+    const controller = new AbortController();
+    const replies = [...QUESTIONS];
+    const run = cli(repo, {
+      runner: costly(30),
+      signal: controller.signal,
+      ask: (prompt, signal) => {
+        const reply = replies.shift();
+        if (reply !== undefined) return Promise.resolve(reply);
+        return new Promise<string>((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('aborted')));
+          setImmediate(() => controller.abort());
+          void prompt;
+        });
+      },
+    });
+    expect(await main(fullRun(repo), run.io)).toBe(2);
+    expect(run.text()).toMatch(/Interrupted/);
+    expect(eventsOf(repo).map((e) => e.type)).not.toContain('run_finished');
+
+    const again = cli(repo, { replies: ['r', '100', 'a', 'a'] });
+    expect(await main(['resume', runsIn(repo)[0]!, '--repo', repo], again.io)).toBe(0);
+    expect(eventsOf(repo).filter((e) => e.type === 'run_resumed')[0]).toMatchObject({ payload: { raise: { runUsd: 100 } } });
   });
 });

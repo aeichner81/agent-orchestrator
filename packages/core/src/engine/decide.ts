@@ -3,6 +3,7 @@ import { agentId, roundsOf, STAGE_ROLE, STAGE_STATUS, type RunState, type TaskSt
 import type { RunOutcome, TaskStatus } from '../events/types.js';
 import type { Payload, EventType } from '../events/types.js';
 import type { AgentRole } from '../runners/types.js';
+import { INTEGRATION_BRANCH } from '../git/workspace.js';
 import { isBudgetUsedUp } from './budget.js';
 
 /** D9: the Planner gets one first try and two retries. */
@@ -36,11 +37,14 @@ export function finalSummary(state: RunState) {
   return {
     tasks: tasks.map((t) => ({
       id: t.id, title: t.title, status: t.status, skipped: t.skipped, rounds: roundsOf(t),
+      test: t.lastTest, diff: null as string | null,
     })),
     needsHuman: tasks.filter((t) => t.status === 'needs_human').map((t) => t.id),
     // Once nothing else can run, whatever is still queued is waiting on a Needs-human task (D11).
     blocked: tasks.filter((t) => t.status === 'queued').map((t) => t.id),
     costUsd: state.cost.totalUsd,
+    // D50: Relay shows the command and the operator runs it. Only a real run has a branch to merge.
+    mergeCommand: state.integrate === 'skip' ? `git merge ${INTEGRATION_BRANCH}` : null,
   };
 }
 

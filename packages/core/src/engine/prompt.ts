@@ -22,6 +22,17 @@ export function buildPrompt(input: AgentInput): string {
     parts.push(`The operator's answers:\n${answers}`);
   }
   if (input.feedback.length > 0) parts.push(`This was sent back to you:\n${input.feedback.join('\n\n')}`);
+  if (input.testing) {
+    parts.push(
+      `Run the tests with: ${input.testing.command}\nYou may change only files that match: ${input.testing.paths.join(', ')}\n` +
+        'Quote the test output in your report.',
+    );
+  }
+  if (input.diff) {
+    const { summary, stat, patch, truncated } = input.diff;
+    const cut = truncated ? '\n(The patch was cut short. Read the files for the rest.)' : '';
+    parts.push(`What this task changed:\n${summary || '(no changes found)'}\n${stat}\n\n${patch}${cut}`);
+  }
   if (input.planErrors.length > 0) {
     parts.push(`Your last plan was rejected. Fix every error:\n${input.planErrors.join('\n')}`);
   }

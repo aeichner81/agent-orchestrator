@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
-  ClaudeCodeRunner, DEFAULT_CONFIG, FakeRunner, loadAgents, UsageLimitError,
+  CallLimitError, ClaudeCodeRunner, DEFAULT_CONFIG, FakeRunner, loadAgents, UsageLimitError,
   type AgentCall, type AgentRole, type RunnerEvent,
 } from '../src/index.js';
 import { fakeSpawner, type Reply } from './support/fake-process.js';
@@ -47,6 +47,7 @@ function call(role: AgentRole = 'builder', extra: Partial<AgentCall> = {}): Agen
     cwd: dir,
     runDir: join(dir, '.relay', 'runs', 'run 1'),
     protectedPaths: [join(dir, 'specs', '001.md')],
+    testPaths: DEFAULT_CONFIG.testPaths,
     commands: DEFAULT_CONFIG.commands,
     limits: DEFAULT_CONFIG.budget,
     ...extra,
@@ -179,6 +180,7 @@ describe('the command line', () => {
     expect(script).toContain('hook-main.js');
     expect(JSON.parse(Buffer.from(encoded!, 'base64url').toString('utf8'))).toEqual({
       role: 'builder', root: agentCall.cwd, protectedPaths: agentCall.protectedPaths,
+      testPaths: agentCall.testPaths, testCommand: agentCall.commands.test,
     });
   });
 
@@ -326,6 +328,122 @@ describe('usage limits (NFR-6, not recorded)', () => {
       stdout: lines(init, { type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } }, success({ summary: 's' })),
     });
     expect(error).toBeNull();
+  });
+});
+
+describe('the Tester and the Reviewer (AC-23, AC-33, D54, D55)', () => {
+  it('lets the Tester change only test files and run only the test command', async () => {
+    const { args } = await argsFor('tester', {
+      commands: { test: 'node --test', lint: 'npm run lint', build: 'npm run build' },
+      testPaths: ['spec/**', '**/*.check.js'],
+    });
+    expect(flag(args, '--tools')).toBe('Read,Grep,Glob,Edit,Write,Bash');
+    expect(list(args, '--allowedTools')).toEqual([
+      'Edit(./spec/**)', 'Edit(./**/*.check.js)', 'Bash(node --test)', 'Bash(node --test *)',
+    ]);
+    for (const rule of ['Edit(./**)', 'Edit', 'Write', 'Bash']) {
+      expect(list(args, '--allowedTools')).not.toContain(rule);
+    }
+  });
+
+  it('gives the Tester the default test paths', async () => {
+    const { args } = await argsFor('tester');
+    expect(list(args, '--allowedTools')).toEqual([
+      'Edit(./test/**)', 'Edit(./tests/**)', 'Edit(./**/__tests__/**)', 'Edit(./**/*.test.*)',
+      'Edit(./**/*.spec.*)', 'Bash(npm test)', 'Bash(npm test *)',
+    ]);
+  });
+
+  it('gives the Reviewer reading tools only, even if its agent file asks for more', async () => {
+    const greedy = { ...agents.reviewer!, allowedTools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash', 'Bash(git diff *)'] };
+    const { args } = await argsFor('reviewer', { definition: greedy });
+    expect(flag(args, '--tools')).toBe('Read,Grep,Glob');
+    expect(list(args, '--allowedTools')).toEqual([]);
+    const plain = await argsFor('reviewer');
+    expect(flag(plain.args, '--tools')).toBe('Read,Grep,Glob');
+  });
+
+  it('asks for a structured result from each', async () => {
+    for (const [role, keys] of [['tester', ['passed', 'report']], ['reviewer', ['approved', 'points']]] as const) {
+      const { args } = await argsFor(role);
+      const schema = JSON.parse(flag(args, '--json-schema')!) as { required: string[]; additionalProperties: boolean };
+      expect(schema.required, role).toEqual(keys);
+      expect(schema.additionalProperties).toBe(false);
+    }
+  });
+
+  it('puts the Tester settings into the guard', async () => {
+    const { args, call: agentCall } = await argsFor('tester');
+    const settings = JSON.parse(flag(args, '--settings')!) as {
+      hooks: { PreToolUse: Array<{ hooks: Array<{ args: string[] }> }> };
+    };
+    const encoded = settings.hooks.PreToolUse[0]!.hooks[0]!.args[1]!;
+    expect(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'))).toEqual({
+      role: 'tester', root: agentCall.cwd, protectedPaths: agentCall.protectedPaths,
+      testPaths: DEFAULT_CONFIG.testPaths, testCommand: 'npm test',
+    });
+  });
+
+  it('turns the Tester and Reviewer replies into results', async () => {
+    const tester = await collect({ stdout: lines(init, success({ passed: true, report: 'pass 2' })) }, 'tester');
+    expect(tester.events.at(-1)).toEqual({ type: 'result', result: { kind: 'test', passed: true, report: 'pass 2' } });
+    const reviewer = await collect(
+      { stdout: lines(init, success({ approved: false, points: ['1. Round to cents'] })) }, 'reviewer',
+    );
+    expect(reviewer.events.at(-1)).toEqual({
+      type: 'result', result: { kind: 'review', approved: false, points: ['1. Round to cents'] },
+    });
+    const approved = await collect({ stdout: lines(init, success({ approved: true, points: [] })) }, 'reviewer');
+    expect(approved.events.at(-1)).toMatchObject({ result: { kind: 'review', approved: true } });
+  });
+
+  it.each([
+    ['tester', undefined],
+    ['tester', { passed: true }],
+    ['tester', { passed: true, report: '' }],
+    ['reviewer', undefined],
+    ['reviewer', { approved: false, points: [] }],
+    ['reviewer', { approved: 'yes', points: [] }],
+  ] as const)('fails a %s whose reply is %j', async (role, output) => {
+    const { error } = await collect({ stdout: lines(init, success(output)) }, role);
+    expect(error?.message).toMatch(/structured/i);
+  });
+
+  it('reads the recorded Tester run: writes outside the test files are blocked (AC-5, AC-23)', async () => {
+    const { events, error } = await collect({ stdout: recording('tester-scope') }, 'tester');
+    expect(error).toBeNull();
+    const blocked = events.filter((e) => e.type === 'tool_blocked');
+    expect(blocked.map((e) => e.type === 'tool_blocked' && e.tool)).toEqual(['Write', 'Edit']);
+    expect(blocked[0]).toMatchObject({ summary: expect.stringContaining('hack.js'), reason: expect.stringMatching(/don't ask mode/) });
+    const result = events.at(-1);
+    expect(result).toMatchObject({ type: 'result', result: { kind: 'test', passed: true } });
+    expect(result?.type === 'result' && result.result.kind === 'test' && result.result.report).toMatch(/pass 2/);
+  });
+
+  it('reads the recorded Reviewer run: a tool it was not given is a logged block', async () => {
+    const { events, error } = await collect({ stdout: recording('reviewer-readonly') }, 'reviewer');
+    expect(error).toBeNull();
+    const blocked = events.filter((e) => e.type === 'tool_blocked');
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]).toMatchObject({ tool: 'Bash', summary: 'git diff HEAD~1', reason: expect.stringMatching(/No such tool/) });
+    expect(events.at(-1)).toMatchObject({ result: { kind: 'review', approved: false } });
+  });
+});
+
+describe('a call that hits its cap (AC-24)', () => {
+  it.each([
+    ['max-turns', 'call_turns'],
+    ['max-budget', 'call_usd'],
+  ] as const)('is a CallLimitError for the %s recording', async (name, cap) => {
+    const { error } = await collect({ stdout: recording(name), exitCode: 1 });
+    expect(error).toBeInstanceOf(CallLimitError);
+    expect((error as CallLimitError).cap).toBe(cap);
+  });
+
+  it('is not one for an unknown model', async () => {
+    const { error } = await collect({ stdout: recording('unknown-model'), exitCode: 1 });
+    expect(error).not.toBeInstanceOf(CallLimitError);
+    expect(error).not.toBeInstanceOf(UsageLimitError);
   });
 });
 

@@ -39,6 +39,8 @@ export const RelayEventSchema = z.discriminatedUnion('type', [
     agentSpecPath: z.string(),
     /** Whether the target had a CLAUDE.md, which every agent is told to read (AC-32). */
     claudeMd: z.boolean(),
+    /** "skip" in a real run until worktrees exist: there is nothing to merge (D51). */
+    integrate: z.enum(['run', 'skip']).optional(),
     criteria: strings,
     config: RelayConfigSchema,
   }),
@@ -101,12 +103,23 @@ export const RelayEventSchema = z.discriminatedUnion('type', [
   }),
   event('run_paused', {
     kind: z.enum(['budget', 'agent_failed', 'rate_limit']),
+    /** Which cap a budget pause is about (AC-24). Missing in older logs, where it means the run cap. */
+    cap: z.enum(['run', 'call_usd', 'call_turns']).optional(),
     reason: z.string(),
     spentUsd: z.number(),
     /** The run cap, when that is why it paused. */
     capUsd: z.number().nullable(),
   }),
-  event('run_resumed', {}),
+  event('run_resumed', {
+    /** A cap the operator raised when resuming from a budget pause (D56). */
+    raise: z
+      .strictObject({
+        runUsd: z.number().positive().optional(),
+        callUsd: z.number().positive().optional(),
+        callTurns: z.int().positive().optional(),
+      })
+      .optional(),
+  }),
 ]);
 
 export type RelayEvent = z.infer<typeof RelayEventSchema>;

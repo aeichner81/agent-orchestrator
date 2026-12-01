@@ -2,7 +2,9 @@
 // This is a safety net and not a sandbox: it can't see what a program does once it runs.
 import type { AgentRole } from '../runners/types.js';
 import { checkShellCommand, mentionsEnvFile } from './bash.js';
+import { matchesAny } from './glob.js';
 import { RepoPaths } from './paths.js';
+import { parseShell } from './shell.js';
 
 export interface GuardContext {
   role: AgentRole;
@@ -10,21 +12,47 @@ export interface GuardContext {
   root: string;
   /** Extra files no agent may change, such as the run's spec. */
   protectedPaths: string[];
+  /** The files the Tester may change (D53), as globs relative to the repo. */
+  testPaths: string[];
+  /** The one command the Tester may run (D54). */
+  testCommand: string;
   realpath?: (path: string) => string;
 }
 
 export type GuardDecision = { allow: true } | { allow: false; reason: string };
 
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'StructuredOutput']);
-const BUILDER_TOOLS = new Set([...READ_TOOLS, 'Write', 'Edit', 'Bash']);
+const KNOWN_TOOLS = new Set([...READ_TOOLS, 'Write', 'Edit', 'Bash']);
+/** The Analyst, Planner and Reviewer never change or run anything (AC-23). */
+const WRITING_ROLES: ReadonlySet<AgentRole> = new Set(['builder', 'tester']);
 
 const allow: GuardDecision = { allow: true };
 const deny = (reason: string): GuardDecision => ({ allow: false, reason });
 
+/** Null if the command is the test command, with plain arguments and nothing else. */
+function testerCommandProblem(paths: RepoPaths, command: string, testCommand: string): string | null {
+  const only = `the Tester may only run ${testCommand || 'the test command, and none is set'}`;
+  if (!testCommand.trim()) return only;
+  const general = checkShellCommand(paths, command);
+  if (general) return general;
+  try {
+    const [pipeline, ...more] = parseShell(command);
+    const allowed = parseShell(testCommand)[0]?.[0]?.words.map((word) => word.value) ?? [];
+    const simple =
+      pipeline?.length === 1 && more.length === 0 &&
+      pipeline[0]?.redirects.length === 0 &&
+      pipeline[0].words.every((word) => !word.dynamic && !word.glob && word.subs.length === 0);
+    const start = pipeline?.[0]?.words.map((word) => word.value).slice(0, allowed.length) ?? [];
+    const same = allowed.length > 0 && start.length === allowed.length && start.every((v, i) => v === allowed[i]);
+    return simple && same ? null : only;
+  } catch {
+    return only;
+  }
+}
+
 export function checkToolCall(tool: string, input: unknown, context: GuardContext): GuardDecision {
-  if (!BUILDER_TOOLS.has(tool)) return deny(`the tool ${tool} is not allowed`);
-  // Until Phase 3 gives the Tester its own rules, only the Builder may change or run anything.
-  if (context.role !== 'builder' && !READ_TOOLS.has(tool)) {
+  if (!KNOWN_TOOLS.has(tool)) return deny(`the tool ${tool} is not allowed`);
+  if (!WRITING_ROLES.has(context.role) && !READ_TOOLS.has(tool)) {
     return deny(`the ${context.role} may not use ${tool}`);
   }
   if (tool === 'StructuredOutput') return allow;
@@ -44,6 +72,21 @@ export function checkToolCall(tool: string, input: unknown, context: GuardContex
   if (tool === 'Read') return mentionsEnvFile(value) ? deny('.env files are blocked') : allow;
 
   const paths = new RepoPaths(context.root, context.protectedPaths, context.realpath);
-  const problem = tool === 'Bash' ? checkShellCommand(paths, value) : paths.writeProblem(value);
-  return problem ? deny(problem) : allow;
+  if (tool === 'Bash') {
+    const problem =
+      context.role === 'tester'
+        ? testerCommandProblem(paths, value, context.testCommand)
+        : checkShellCommand(paths, value);
+    return problem ? deny(problem) : allow;
+  }
+
+  const problem = paths.writeProblem(value);
+  if (problem) return deny(problem);
+  if (context.role === 'tester') {
+    const relative = paths.repoRelative(value);
+    if (relative === null || !matchesAny(context.testPaths, relative, paths.ignoreCase)) {
+      return deny(`${value} is not a test file, and the Tester may change test files only`);
+    }
+  }
+  return allow;
 }

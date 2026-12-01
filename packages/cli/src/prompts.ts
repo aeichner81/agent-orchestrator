@@ -1,5 +1,5 @@
 import type { Operator } from '@agent-relay/core';
-import { formatNeedsHuman, formatPlan, formatSummary } from './format.js';
+import { formatBudget, formatNeedsHuman, formatPlan, formatSummary } from './format.js';
 import type { RealAgents } from './real.js';
 
 export interface CliIo {
@@ -70,10 +70,36 @@ export function createPromptOperator(io: CliIo): Operator {
 
     async reviewFinal(summary, signal) {
       io.out(formatSummary(summary));
-      return choose(io, '[a]pprove or [r]eject merging relay/integration: ', [
+      return choose(io, '[a]pprove or [r]eject this result (Relay merges nothing either way): ', [
         ['approve', 'a'],
         ['reject', 'r'],
       ], signal);
+    },
+
+    async resolveBudget(view, signal) {
+      io.out(formatBudget(view));
+      const offered: Array<['continue' | 'raise' | 'stop', string]> = [
+        ...(view.canContinue ? ([['continue', 'c']] as Array<['continue', string]>) : []),
+        ['raise', 'r'],
+        ['stop', 's'],
+      ];
+      const action = await choose(
+        io,
+        view.canContinue ? '[c]ontinue, [r]aise the cap or [s]top the run: ' : '[r]aise the cap or [s]top the run: ',
+        offered,
+        signal,
+      );
+      if (action !== 'raise') return { action };
+      const turns = view.cap === 'call_turns';
+      const floor = view.cap === 'run' ? Math.max(view.limit, view.spentUsd) : view.limit;
+      for (;;) {
+        const reply = await askText(io, turns ? 'New limit in turns: ' : 'New cap in dollars: ', signal);
+        const value = Number(reply.replace(/^\$/, ''));
+        if (Number.isFinite(value) && value > floor && (!turns || Number.isInteger(value))) {
+          return turns ? { action, turns: value } : { action, usd: value };
+        }
+        io.out(`That must be a number above ${turns ? `${floor} (a whole number)` : `$${floor.toFixed(2)}`}.`);
+      }
     },
   };
 }

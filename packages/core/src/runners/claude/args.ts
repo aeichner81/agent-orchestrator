@@ -11,6 +11,10 @@ const ROLE_TOOLS: Partial<Record<AgentRole, string[]>> = {
   analyst: READING,
   planner: READING,
   builder: [...READING, 'Edit', 'Write', 'Bash'],
+  // D54: it may write only test files and run only the test command, which the rules below and the guard enforce.
+  tester: [...READING, 'Edit', 'Write', 'Bash'],
+  // D55: read-only. Relay puts the diff in its prompt, so it needs no shell.
+  reviewer: READING,
 };
 
 const DENIED = ['Bash(git push)', 'Bash(git push *)', 'Read(./.env*)', 'Read(./**/.env*)'];
@@ -22,12 +26,14 @@ function resultSchema(role: AgentRole): object {
   });
   if (role === 'analyst') return object({ questions: { type: 'array', items: text } });
   if (role === 'builder') return object({ summary: text });
+  if (role === 'tester') return object({ passed: { type: 'boolean' }, report: text });
+  if (role === 'reviewer') return object({ approved: { type: 'boolean' }, points: { type: 'array', items: text } });
   if (role === 'planner') {
     const graph: Record<string, unknown> = { ...z.toJSONSchema(TaskGraphSchema) };
     delete graph.$schema;
     return object({ planMarkdown: text, graph });
   }
-  throw new Error(`The Claude runner can't run the ${role} until Phase 3`);
+  throw new Error(`The Claude runner can't run the ${role}`);
 }
 
 export const toolsFor = (call: AgentCall): string[] =>
@@ -39,10 +45,14 @@ export const toolsFor = (call: AgentCall): string[] =>
  */
 function allowRules(call: AgentCall, tools: string[]): string[] {
   const rules: string[] = [];
-  if (tools.includes('Edit') || tools.includes('Write')) rules.push('Edit(./**)');
+  if (tools.includes('Edit') || tools.includes('Write')) {
+    if (call.role === 'tester') {
+      for (const glob of call.testPaths) rules.push(`Edit(./${glob.replace(/^\.\//, '')})`);
+    } else rules.push('Edit(./**)');
+  }
   if (tools.includes('Bash')) {
     const { test, lint, build } = call.commands;
-    for (const command of [test, lint, build]) {
+    for (const command of call.role === 'tester' ? [test] : [test, lint, build]) {
       if (command.trim()) rules.push(`Bash(${command})`, `Bash(${command} *)`);
     }
   }
@@ -53,6 +63,7 @@ function allowRules(call: AgentCall, tools: string[]): string[] {
 export function guardSettings(call: AgentCall, hookScript: string): string {
   const config = encodeGuardConfig({
     role: call.role, root: call.cwd, protectedPaths: call.protectedPaths,
+    testPaths: call.testPaths, testCommand: call.commands.test,
   });
   const hook = {
     type: 'command',

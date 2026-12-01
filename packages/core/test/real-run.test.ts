@@ -25,6 +25,7 @@ function fakeWorkspace(overrides: Partial<Workspace> = {}) {
       messages.push({ message, marker });
       return 'abcdef1234567890';
     },
+    diffFor: async () => ({ summary: '', stat: '', patch: '' }),
     ...overrides,
   };
   const workspace = Object.fromEntries(

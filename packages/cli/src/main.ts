@@ -11,17 +11,19 @@ import { createPromptOperator, type CliIo } from './prompts.js';
 import { createRealAgents, realRunNotes } from './real.js';
 
 const USAGE = `Usage:
-  relay run --spec <file> [--repo <folder>]
+  relay run --spec <file> [--repo <folder>] [--first-task]
   relay run --demo [--repo <folder>] [--spec <file>]
   relay resume <run-id> [--repo <folder>]
 
   --spec <file>   The spec. In demo mode it defaults to the tip calculator sample.
   --repo <folder> The target Git repository. Defaults to the current folder.
+  --first-task    A cheap trial: build one task, then stop before it is tested or reviewed.
   --demo          Run with scripted agents. No API calls, and nothing to answer.
   --help          Show this help.
 
-A real run uses Claude Code on your own sign-in. For now it stops after the Builder has built
-one task. "relay ui" arrives in Phase 5.`;
+A real run uses Claude Code on your own sign-in. Each task is built, tested and reviewed on the
+branch relay/integration. Relay never merges into your main branch and never pushes: at the end
+it shows the merge command. "relay ui" arrives in Phase 5.`;
 
 function isFolder(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -41,9 +43,6 @@ function report(io: CliIo, result: RunResult): number {
   io.out(`Report: ${join(result.runDir, 'REPORT.md')}`);
   if (outcome === 'paused') {
     io.out(`To carry on: ${resumeCommand(result.runId, state.targetDir)}`);
-    if (state.cost.totalUsd >= state.config.budget.maxUsdPerRun) {
-      io.out('The run cap is used up, so resuming will pause again. Raising it arrives in Phase 3.');
-    }
     return 2;
   }
   return ['completed', 'rejected', 'built_one_task'].includes(outcome) ? 0 : 1;
@@ -89,16 +88,18 @@ async function realDeps(io: CliIo, targetDir: string) {
 }
 
 function checkRunner(runner: string): void {
-  if (runner === 'sdk') throw new Error('The Agent SDK runner arrives in Phase 3. Remove "runner" to use Claude Code.');
+  if (runner === 'sdk') throw new Error('The Agent SDK runner arrives in a later phase. Remove "runner" to use Claude Code.');
   if (runner === 'fake') throw new Error('The scripted runner works only with --demo.');
 }
 
 interface Options {
   demo?: boolean;
   spec?: string;
+  'first-task'?: boolean;
 }
 
 async function start(io: CliIo, targetDir: string, options: Options): Promise<number> {
+  if (options.demo && options['first-task']) throw new Error('--first-task is for real runs, not --demo.');
   if (options.demo) {
     const specPath = options.spec ? resolve(io.cwd, options.spec) : demoSpecPath(io.relayRoot);
     io.out('Agent Relay demo: scripted agents, no API calls. Costs shown are made-up estimates.');
@@ -113,7 +114,7 @@ async function start(io: CliIo, targetDir: string, options: Options): Promise<nu
   checkRunner(loadConfig({ relayRoot: io.relayRoot, targetDir }).runner);
   const { deps, cliVersion } = await realDeps(io, targetDir);
   return drive(io, targetDir, () =>
-    startRun({ specPath, targetDir, scope: 'first_task', cliVersion }, deps),
+    startRun({ specPath, targetDir, scope: options['first-task'] ? 'first_task' : 'all', cliVersion }, deps),
   );
 }
 
@@ -133,6 +134,7 @@ async function run(argv: string[], io: CliIo): Promise<number> {
       demo: { type: 'boolean' },
       repo: { type: 'string' },
       spec: { type: 'string' },
+      'first-task': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     },
   });
@@ -148,7 +150,7 @@ async function run(argv: string[], io: CliIo): Promise<number> {
   const runId = command === 'resume' ? rest.shift() : undefined;
   if (command === 'resume' && !runId) throw new Error(`"relay resume" needs a run ID.\n\n${USAGE}`);
   if (rest.length > 0) throw new Error(`Unexpected argument: ${rest[0]}\n\n${USAGE}`);
-  if (runId && (values.demo || values.spec)) {
+  if (runId && (values.demo || values.spec || values['first-task'])) {
     throw new Error('"relay resume" takes only --repo. A run keeps the spec it started with.');
   }
 

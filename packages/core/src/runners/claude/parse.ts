@@ -1,6 +1,6 @@
 // Turns `claude -p --output-format stream-json` lines into Relay's events. Unknown lines and
 // fields are ignored, because the CLI changes often.
-import { AgentResultSchema, UsageLimitError, type AgentResult, type AgentRole, type RunnerEvent } from '../types.js';
+import { AgentResultSchema, CallLimitError, UsageLimitError, type AgentResult, type AgentRole, type RunnerEvent } from '../types.js';
 
 type Json = Record<string, unknown>;
 
@@ -28,7 +28,9 @@ function limitError(resetsAt: unknown): UsageLimitError {
 
 /** What the model's structured output means for each role. */
 function toResult(role: AgentRole, output: unknown): AgentResult {
-  const kinds: Partial<Record<AgentRole, string>> = { analyst: 'questions', planner: 'plan', builder: 'build' };
+  const kinds: Partial<Record<AgentRole, string>> = {
+    analyst: 'questions', planner: 'plan', builder: 'build', tester: 'test', reviewer: 'review',
+  };
   if (role === 'planner') {
     // A missing or odd plan is a validation failure, so the Planner gets to retry (RESEARCH 8).
     const fields = isObject(output) ? output : {};
@@ -121,6 +123,8 @@ export class StreamParser {
         const hook = /^PreToolUse:\w+ hook error: /.exec(text);
         if (hook) events.push(...this.block(id, '', text.slice(hook[0].length)));
         else if (/denied by your permission settings/.test(text)) events.push(...this.block(id, '', text));
+        // A tool the role was never given (the Reviewer's Bash) leaves no permission message.
+        else if (/No such tool available/.test(text)) events.push(...this.block(id, '', text));
       }
     }
     return events;
@@ -167,9 +171,11 @@ export class StreamParser {
     if (message.is_error !== false) {
       const errors = Array.isArray(message.errors) ? message.errors.filter((e) => typeof e === 'string') : [];
       const detail = errors.join('; ') || string(message.result) || string(message.subtype) || 'no detail';
-      this.failure = message.api_error_status === 429
-        ? limitError(undefined)
-        : new Error(`claude reported an error: ${shorten(detail, 500)}`);
+      const text = `claude reported an error: ${shorten(detail, 500)}`;
+      if (message.api_error_status === 429) this.failure = limitError(undefined);
+      else if (message.subtype === 'error_max_turns') this.failure = new CallLimitError(text, 'call_turns');
+      else if (message.subtype === 'error_max_budget_usd') this.failure = new CallLimitError(text, 'call_usd');
+      else this.failure = new Error(text);
       return events;
     }
 

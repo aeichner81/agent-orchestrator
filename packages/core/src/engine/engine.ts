@@ -12,11 +12,11 @@ import { extractAcceptanceCriteria } from '../graph/specCriteria.js';
 import { validateTaskGraph } from '../graph/validate.js';
 import { buildReport } from '../report/report.js';
 import {
-  AgentResultSchema, AgentRoleSchema, RESULT_KIND, UsageLimitError,
+  AgentResultSchema, AgentRoleSchema, CallLimitError, RESULT_KIND, UsageLimitError,
   type AgentCall, type AgentInput, type AgentResult, type AgentRole,
 } from '../runners/types.js';
 import { decide, finalSummary, gateDraft, type Action, type Draft } from './decide.js';
-import type { EngineDeps, RunResult } from './ports.js';
+import type { BudgetView, EngineDeps, RunResult } from './ports.js';
 import { buildPrompt, summarisePrompt } from './prompt.js';
 import type { Store } from '../store.js';
 
@@ -40,7 +40,10 @@ export class InterruptedError extends Error {
   }
 }
 
-type PromptAction =Extract<Action, { kind: `ask_${string}` }>;
+/** The most of a task's patch that goes into the Reviewer's prompt. */
+const MAX_PATCH_CHARS = 50_000;
+
+type PromptAction = Extract<Action, { kind: `ask_${string}` }>;
 
 class Execution {
   private readonly abort = new AbortController();
@@ -155,6 +158,7 @@ class Execution {
       type: 'run_paused', agent: 'engine', taskId: null,
       payload: {
         kind: 'budget',
+        cap: 'run',
         reason: `The estimated cost of this run, $${spentUsd.toFixed(2)}, has reached its cap of $${capUsd.toFixed(2)}`,
         spentUsd, capUsd,
       },
@@ -164,6 +168,7 @@ class Execution {
   /** D32: a failed agent pauses the run, so `resume` can try that call again. */
   private async fail(error: unknown): Promise<void> {
     if (!(error instanceof AgentFailure)) throw error;
+    const cause = error.cause;
     await this.stopCalls();
     await this.emit({
       type: 'error', agent: error.agent, taskId: error.taskId,
@@ -172,7 +177,8 @@ class Execution {
     await this.emit({
       type: 'run_paused', agent: 'engine', taskId: null,
       payload: {
-        kind: error.cause instanceof UsageLimitError ? 'rate_limit' : 'agent_failed',
+        kind: cause instanceof UsageLimitError ? 'rate_limit' : cause instanceof CallLimitError ? 'budget' : 'agent_failed',
+        ...(cause instanceof CallLimitError ? { cap: cause.cap } : {}),
         reason: error.message,
         spentUsd: this.state.cost.totalUsd,
         capUsd: null,
@@ -180,9 +186,16 @@ class Execution {
     });
   }
 
-  private buildCall(role: AgentRole, taskId: string | null): AgentCall {
+  private async buildCall(role: AgentRole, taskId: string | null): Promise<AgentCall> {
     const state = this.state;
-    const definition = this.agents[role] as AgentDefinition;
+    const base = this.agents[role] as AgentDefinition;
+    // D56: a cap the operator raised replaces the agent file's own limit.
+    const { raised } = state;
+    const definition: AgentDefinition = {
+      ...base,
+      ...(raised.callUsd !== null ? { maxBudgetUsd: raised.callUsd } : {}),
+      ...(raised.callTurns !== null ? { maxTurns: raised.callTurns } : {}),
+    };
     const task = state.planning.graph?.tasks.find((t) => t.id === taskId) ?? null;
     const attempt = (state.attempts[attemptKey(role, taskId)] ?? 0) + 1;
     const input: AgentInput = {
@@ -192,6 +205,12 @@ class Execution {
       answers: state.analysis.answers,
       feedback: role === 'builder' && taskId ? (state.tasks[taskId]?.feedback ?? []) : [],
       planErrors: role === 'planner' ? state.planning.errors : [],
+      ...(role === 'tester'
+        ? { testing: { command: state.config.commands.test, paths: state.config.testPaths } }
+        : {}),
+      ...(role === 'reviewer' && taskId && this.deps.workspace
+        ? { diff: await this.diffFor(this.deps.workspace, taskId) }
+        : {}),
     };
     return {
       callId: `${agentId(role, taskId)}:${attempt}`,
@@ -206,12 +225,20 @@ class Execution {
       runDir: this.log.runDir,
       protectedPaths: [state.specPath],
       commands: state.config.commands,
+      testPaths: state.config.testPaths,
       limits: state.config.budget,
     };
   }
 
+  /** The patch is cut at a size a model can read in one go, and the Reviewer is told. */
+  private async diffFor(workspace: Workspace, taskId: string): Promise<NonNullable<AgentInput['diff']>> {
+    const diff = await workspace.diffFor(this.state.targetDir, taskId);
+    const truncated = diff.patch.length > MAX_PATCH_CHARS;
+    return { ...diff, patch: truncated ? diff.patch.slice(0, MAX_PATCH_CHARS) : diff.patch, truncated };
+  }
+
   private async startCall(role: AgentRole, taskId: string | null): Promise<void> {
-    const call = this.buildCall(role, taskId);
+    const call = await this.buildCall(role, taskId);
     await this.emit({
       type: 'agent_started', agent: call.agentId, taskId,
       payload: {
@@ -227,8 +254,11 @@ class Execution {
     const { callId, role, taskId } = call;
     const agent = call.agentId;
     const signal = this.abort.signal;
-    // Only a real run has a workspace to prepare and commit to.
-    const workspace = role === 'builder' && this.state.scope === 'first_task' ? this.deps.workspace : undefined;
+    // Only a real run has a workspace. It is prepared for every role that touches the repo, and
+    // what the Builder and the Tester write is committed.
+    const touchesRepo = role === 'builder' || role === 'tester' || role === 'reviewer';
+    const workspace = touchesRepo ? this.deps.workspace : undefined;
+    const commits = role === 'builder' || role === 'tester';
     try {
       if (workspace) await workspace.prepare(this.state.targetDir);
       let result: AgentResult | null = null;
@@ -270,7 +300,7 @@ class Execution {
         throw new Error(`expected a ${RESULT_KIND[role]} result, got ${result?.kind ?? 'none'}`);
       }
       if (result.kind === 'questions') result = await this.limitQuestions(call, result);
-      if (workspace) await this.commit(workspace, call);
+      if (workspace && commits) await this.commit(workspace, call);
       await this.emit({ type: 'agent_finished', agent, taskId, payload: { callId, role, result } });
     } catch (error) {
       throw new AgentFailure(agent, taskId, error);
@@ -280,8 +310,12 @@ class Execution {
   /** D39: committed before agent_finished, so a finished build always has its commit. */
   private async commit(workspace: Workspace, call: AgentCall): Promise<void> {
     const marker = `Relay-Call: ${this.state.runId} ${call.callId}`;
-    const message = `${call.taskId}: ${call.input.task?.title ?? 'build'}\n\n${marker}`;
+    const title = call.input.task?.title ?? 'build';
+    const subject = call.role === 'tester' ? `${call.taskId}: tests for ${title}` : `${call.taskId}: ${title}`;
+    const message = `${subject}\n\nRelay-Task: ${call.taskId}\n${marker}`;
     const sha = await workspace.commitAll(call.cwd, message, marker);
+    // A Tester may find the tests it needs already exist. A Builder that changes nothing has failed (D39).
+    if (!sha && call.role === 'tester') return;
     if (!sha) throw new Error('The Builder changed nothing, so there is nothing to commit');
     await this.emit({
       type: 'message', agent: 'engine', taskId: call.taskId,
@@ -398,6 +432,19 @@ class Execution {
     }
   }
 
+  /** Fills in what each task changed, if there is Git to ask. A diff that can't be read is left out. */
+  private async addDiffStats(summary: ReturnType<typeof finalSummary>): Promise<void> {
+    const workspace = this.deps.workspace;
+    if (!workspace) return;
+    for (const task of summary.tasks) {
+      try {
+        task.diff = (await workspace.diffFor(this.state.targetDir, task.id)).summary || null;
+      } catch {
+        task.diff = null;
+      }
+    }
+  }
+
   private async ask(action: PromptAction): Promise<void> {
     const operator = this.deps.operator;
     const state = this.state;
@@ -428,6 +475,7 @@ class Execution {
       await this.emit(gateDraft({ gate: 'needs_human', decision: decision.action, note }, 'operator', task.id));
     } else {
       const summary = finalSummary(state);
+      await this.addDiffStats(summary);
       const decision = await operator.reviewFinal(summary, signal);
       const { needsHuman, blocked } = summary;
       await this.emit(gateDraft({ gate: 'final', decision, needsHuman, blocked }));
@@ -442,9 +490,83 @@ function loadRequiredAgents(relayRoot: string, targetDir: string) {
   return agents;
 }
 
+type Settled = 'resumed' | 'stopped' | 'left';
+
+async function append(log: RunLog, deps: EngineDeps, draft: Draft): Promise<void> {
+  const event = { ts: (deps.clock?.() ?? new Date()).toISOString(), ...draft } as RelayEvent;
+  await log.append(event);
+  deps.onEvent?.(event);
+}
+
+function budgetView(state: RunState, cap: BudgetView['cap']): BudgetView {
+  const { budget } = state.config;
+  const limit = cap === 'run' ? budget.maxUsdPerRun : cap === 'call_usd' ? budget.maxUsdPerCall : budget.maxTurnsPerCall;
+  return { cap, reason: state.message ?? '', spentUsd: state.cost.totalUsd, limit, canContinue: cap !== 'run' };
+}
+
+/** AC-24, D56: a run paused at a cap asks the operator to continue, raise the cap or stop. */
+async function settleBudget(log: RunLog, deps: EngineDeps): Promise<Settled> {
+  const { state } = log;
+  const ask = deps.operator.resolveBudget?.bind(deps.operator);
+  if (state.status !== 'paused' || state.pause?.kind !== 'budget' || !ask) return 'left';
+  const view = budgetView(state, state.pause.cap ?? 'run');
+  let decision;
+  try {
+    decision = await ask(view, deps.signal);
+  } catch (error) {
+    if (deps.signal?.aborted) throw new InterruptedError(state.runId);
+    throw error;
+  }
+  const note = (text: string) =>
+    append(log, deps, {
+      type: 'message', agent: 'operator', taskId: null,
+      payload: { callId: null, kind: 'note', question: null, text },
+    });
+
+  if (decision.action === 'stop') {
+    await note('The operator chose to stop at the budget limit');
+    await append(log, deps, {
+      type: 'run_finished', agent: 'engine', taskId: null,
+      payload: { outcome: 'stopped', message: `The operator stopped the run at the budget limit: ${view.reason}` },
+    });
+    return 'stopped';
+  }
+  if (decision.action === 'continue') {
+    if (!view.canContinue) {
+      throw new Error('The run cap is still reached, so the run cannot just continue. Raise the cap or stop.');
+    }
+    await note('The operator chose to continue');
+    await append(log, deps, { type: 'run_resumed', agent: 'engine', taskId: null, payload: {} });
+    return 'resumed';
+  }
+
+  const unit = view.cap === 'call_turns' ? 'turns' : 'usd';
+  const value = decision[unit];
+  if (value === undefined) {
+    const need = unit === 'turns' ? 'a number of turns' : 'a dollar amount';
+    throw new Error(`This cap is in ${unit === 'turns' ? 'turns' : 'dollars'}, so the raise needs ${need}`);
+  }
+  const floor = view.cap === 'run' ? Math.max(view.limit, view.spentUsd) : view.limit;
+  if (value <= floor) {
+    const shown = unit === 'turns' ? String(floor) : `$${floor.toFixed(2)}`;
+    throw new Error(`The new cap must be above ${shown}`);
+  }
+  const what = { run: 'run cap', call_usd: 'cost cap for each call', call_turns: 'turn cap for each call' }[view.cap];
+  await note(`The operator raised the ${what} to ${unit === 'turns' ? value : `$${value.toFixed(2)}`}`);
+  const raise = view.cap === 'run' ? { runUsd: value } : view.cap === 'call_usd' ? { callUsd: value } : { callTurns: value };
+  await append(log, deps, { type: 'run_resumed', agent: 'engine', taskId: null, payload: { raise } });
+  return 'resumed';
+}
+
 async function execute(log: RunLog, deps: EngineDeps, agents: Record<string, AgentDefinition>): Promise<RunResult> {
-  await new Execution(log, deps, agents).drive();
-  await writeReport(log, deps);
+  for (;;) {
+    await new Execution(log, deps, agents).drive();
+    // Written before the question, so the operator's report is up to date while it waits.
+    await writeReport(log, deps);
+    const settled = await settleBudget(log, deps);
+    if (settled === 'stopped') await writeReport(log, deps);
+    if (settled !== 'resumed') break;
+  }
   const state = log.state;
   return {
     runId: state.runId,
@@ -488,9 +610,11 @@ export async function startRun(options: StartOptions, deps: EngineDeps): Promise
   if (spec === null) throw new Error(`Spec not found: ${specPath}`);
   const criteria = extractAcceptanceCriteria(spec);
   const loaded = loadConfig({ relayRoot: deps.relayRoot, targetDir });
-  const config = scope === 'first_task' ? { ...loaded, maxParallel: 1 } : loaded;
+  // A real run has a workspace. It builds one task at a time until worktrees exist (D57).
+  const real = scope === 'first_task' || deps.workspace !== undefined;
+  const config = real ? { ...loaded, maxParallel: 1 } : loaded;
   const agents = loadRequiredAgents(deps.relayRoot, targetDir);
-  const workspace = scope === 'first_task' ? workspaceFor(deps) : null;
+  const workspace = real ? workspaceFor(deps) : null;
   await workspace?.checkStartable(targetDir);
 
   const now = deps.clock?.() ?? new Date();
@@ -511,7 +635,8 @@ export async function startRun(options: StartOptions, deps: EngineDeps): Promise
     ts: now.toISOString(), agent: 'engine', taskId: null, type: 'run_started',
     payload: {
       runId, specPath, targetDir, demo: options.demo ?? false, scope,
-      cliVersion: options.cliVersion ?? null, agentSpecPath, claudeMd, criteria, config,
+      cliVersion: options.cliVersion ?? null, agentSpecPath, claudeMd, integrate: real ? 'skip' : 'run',
+      criteria, config,
     },
   });
   return execute(log, deps, agents);
@@ -530,12 +655,16 @@ export async function resumeRun(
   const saved = await readRunState(deps.store, runDir);
   const agents = loadRequiredAgents(deps.relayRoot, targetDir);
   // Checked before the log is touched, so a refusal changes nothing.
-  if (saved.scope === 'first_task' && saved.status !== 'finished') {
+  if (deps.workspace && saved.status !== 'finished') {
+    await deps.workspace.checkResumable(targetDir, { builderStarted: saved.builderStarted });
+  } else if (saved.scope === 'first_task' && saved.status !== 'finished') {
     await workspaceFor(deps).checkResumable(targetDir, { builderStarted: saved.builderStarted });
   }
 
   const log = await RunLog.open(deps.store, runDir);
-  if (log.state.status !== 'finished') {
+  // A run that paused at a cap asks what to do before anything runs again (D56).
+  const settled = log.state.status === 'paused' ? await settleBudget(log, deps) : 'left';
+  if (settled === 'left' && log.state.status !== 'finished') {
     const ts = (deps.clock?.() ?? new Date()).toISOString();
     await log.append({ ts, agent: 'engine', taskId: null, type: 'run_resumed', payload: {} });
   }

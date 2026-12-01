@@ -69,6 +69,8 @@ export interface TaskState {
   feedback: string[];
   retryUsed: boolean;
   skipped: boolean;
+  /** What the Tester last reported, for the Gate 2 summary (AC-20). */
+  lastTest: { passed: boolean; report: string } | null;
 }
 
 /** Everything about a run. This is what run.json holds. */
@@ -84,6 +86,11 @@ export interface RunState {
   cliVersion: string | null;
   agentSpecPath: string;
   claudeMd: boolean;
+  integrate: 'run' | 'skip';
+  /** Why the run is paused, while it is (D32, D56). */
+  pause: { kind: 'budget' | 'agent_failed' | 'rate_limit'; cap: 'run' | 'call_usd' | 'call_turns' | null } | null;
+  /** Call caps the operator raised. They replace the agent files' own limits (D56). */
+  raised: { callUsd: number | null; callTurns: number | null };
   /** Whether any Builder has run, so the target may hold unfinished work (D43). */
   builderStarted: boolean;
   criteria: string[];
@@ -128,6 +135,9 @@ function initialState(event: EventOf<'run_started'>): RunState {
     cliVersion,
     agentSpecPath,
     claudeMd,
+    integrate: event.payload.integrate ?? 'run',
+    pause: null,
+    raised: { callUsd: null, callTurns: null },
     builderStarted: false,
     runId,
     status: 'running',
@@ -172,6 +182,7 @@ function newTask(task: Task): TaskState {
     feedback: [],
     retryUsed: false,
     skipped: false,
+    lastTest: null,
   };
 }
 
@@ -180,6 +191,17 @@ function forward(state: RunState, task: TaskState, stage: TaskStage): HandoffSte
   const order = state.config.stageOrder;
   const nextStage = order[order.indexOf(stage) + 1];
   if (!nextStage) throw new Error(`No stage follows ${stage}`);
+  if (nextStage === 'integrate' && state.integrate === 'skip') {
+    // D51: before worktrees there is no task branch to merge, so the task is done once it is approved.
+    return {
+      from: agentId(STAGE_ROLE[stage], task.id),
+      to: 'engine',
+      reason: `${stage} finished, and integration is skipped until Phase 4`,
+      rejection: false,
+      details: [],
+      next: 'done',
+    };
+  }
   const role = STAGE_ROLE[nextStage];
   return {
     from: agentId(STAGE_ROLE[stage], task.id),
@@ -230,6 +252,7 @@ function onAgentFinished(state: RunState, event: EventOf<'agent_finished'>): voi
 function onVerdict(state: RunState, event: EventOf<'verdict'>): void {
   const task = taskFor(state, event.taskId);
   const { role, verdict, details, round } = event.payload;
+  if (role === 'tester') task.lastTest = { passed: verdict === 'pass', report: details.join('\n') };
   const stage: TaskStage = role === 'tester' ? 'test' : 'review';
   if (verdict === 'pass' || verdict === 'approve') {
     task.step = { kind: 'handoff', handoff: forward(state, task, stage) };
@@ -287,6 +310,19 @@ function taskFor(state: RunState, taskId: string | null): TaskState {
   const task = taskId === null ? undefined : state.tasks[taskId];
   if (!task) throw new Error(`Event for unknown task: ${taskId}`);
   return task;
+}
+
+function applyRaise(state: RunState, raise: EventOf<'run_resumed'>['payload']['raise']): void {
+  if (!raise) return;
+  if (raise.runUsd !== undefined) state.config.budget.maxUsdPerRun = raise.runUsd;
+  if (raise.callUsd !== undefined) {
+    state.config.budget.maxUsdPerCall = raise.callUsd;
+    state.raised.callUsd = raise.callUsd;
+  }
+  if (raise.callTurns !== undefined) {
+    state.config.budget.maxTurnsPerCall = raise.callTurns;
+    state.raised.callTurns = raise.callTurns;
+  }
 }
 
 function apply(state: RunState, event: RelayEvent): void {
@@ -364,12 +400,18 @@ function apply(state: RunState, event: RelayEvent): void {
     case 'run_paused':
       state.status = 'paused';
       state.message = event.payload.reason;
+      state.pause = {
+        kind: event.payload.kind,
+        cap: event.payload.cap ?? (event.payload.kind === 'budget' ? 'run' : null),
+      };
       break;
     case 'run_resumed':
       // Calls that were in progress when the run stopped never finished, so they run again.
       state.status = 'running';
       state.message = null;
+      state.pause = null;
       state.running = {};
+      applyRaise(state, event.payload.raise);
       break;
     case 'run_finished':
       state.status = 'finished';

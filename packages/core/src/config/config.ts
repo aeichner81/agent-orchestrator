@@ -28,6 +28,8 @@ export const RelayConfigSchema = z.strictObject({
     maxTurnsPerCall: z.int().min(1),
   }),
   commands: z.strictObject({ test: z.string(), lint: z.string(), build: z.string() }),
+  /** D53: the files the Tester may change, as globs relative to the repo. */
+  testPaths: z.array(z.string().min(1)).min(1),
 });
 
 export type RelayConfig = z.infer<typeof RelayConfigSchema>;
@@ -41,6 +43,7 @@ export const DEFAULT_CONFIG: RelayConfig = {
   maxQuestions: 5,
   budget: { maxUsdPerCall: 3, maxUsdPerRun: 25, maxTurnsPerCall: 40 },
   commands: { test: 'npm test', lint: 'npm run lint', build: 'npm run build' },
+  testPaths: ['test/**', 'tests/**', '**/__tests__/**', '**/*.test.*', '**/*.spec.*'],
 };
 
 type Json = Record<string, unknown>;

@@ -32,6 +32,8 @@ const context = (root: string, role: AgentRole = 'builder', extra: Partial<Guard
   role,
   root,
   protectedPaths: [],
+  testPaths: [],
+  testCommand: '',
   // No symlinks unless a test says so.
   realpath: (path: string) => path,
   ...extra,

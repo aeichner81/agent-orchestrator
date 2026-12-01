@@ -57,6 +57,17 @@ export class RepoPaths {
     return this.path.isAbsolute(relative) ? null : relative.split(this.path.sep);
   }
 
+  /** Windows paths are compared without regard to case. */
+  get ignoreCase(): boolean {
+    return this.windows;
+  }
+
+  /** Where the path really is below the repo, written with "/", or null if it is outside. */
+  repoRelative(raw: string): string | null {
+    const segments = this.below(this.realRoot, this.follow(this.resolve(raw)));
+    return segments ? segments.join('/') : null;
+  }
+
   /** Whether the path is the repo folder or something in it, and not a protected place. */
   folderProblem(raw: string): string | null {
     const lexical = this.resolve(raw);

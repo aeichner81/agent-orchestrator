@@ -1,5 +1,7 @@
 # Spec 001: Agent Relay (multi-agent orchestrator)
 Status: Approved (owner, 2026-11-23)
+Revision 4 (2026-12-01): records the owner's answers Q17-Q20 in section 8. AC-20 is amended: Gate 2 shows the merge command and Relay never merges. The other AC wording is unchanged.
+Revision 3 (2026-11-29, rebuilt 2026-12-01): records the owner's answers Q11-Q16 and the Phase 2 readings in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 2 (2026-11-28): records the owner's answers Q7-Q10 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 1 (2026-11-22): restructures `SPEC.md` (portfolio spec 05) into the house format. It adds numbered user stories, numbers the original acceptance criteria AC-1 to AC-9 (wording unchanged), and adds AC-10 onwards, each taken from a statement already in `SPEC.md` (the section is cited). It records the operator's answers to "Decisions to make". No new features. Section 8 lists the open questions that need an owner decision before they can be specified.
 
@@ -59,7 +61,7 @@ AC-1 to AC-9 are the acceptance criteria from `SPEC.md`, in their original order
 - AC-19 (US-6): Given a task approved by the Tester and Reviewer, then the Integrator merges its branch into `relay/integration` and runs the full test suite. If the suite fails, the task goes back to its Builder with the failure output. [Pipeline 5; Agent team]
 
 **Final review, Gate 2 (US-7)**
-- AC-20 (US-7): Given all tasks have finished (Done or Needs human), then the CLI shows a summary of tasks, rounds per task, cost, test results and diff stats, and asks whether to merge `relay/integration` into my main branch. Relay merges only if I approve. [Pipeline 6]
+- AC-20 (US-7): Given all tasks have finished (Done or Needs human), then the CLI shows a summary of tasks, rounds per task, cost, test results and diff stats, and shows the command that merges `relay/integration` into my main branch. Relay never runs that merge itself (amended in revision 4, D50, because AC-26 allows changes to `relay/*` branches only). [Pipeline 6]
 - AC-21 (US-7, US-8): Given any run, then Relay never pushes to a remote (no `git push` by the engine or any agent). [Pipeline 6; Guardrails]
 
 **Guardrails (US-8)**
@@ -148,3 +150,26 @@ AC-1 to AC-9 are the acceptance criteria from `SPEC.md`, in their original order
 - Q8. **"Stage order" in AC-31.** It covers the per-task stages only (default build, test, review, integrate). Build is first and integrate last. Test and review can be swapped or left out. (D16)
 - Q9. **Event types in NFR-3.** `agent_finished`, `task_status`, `plan_accepted`, `run_paused` and `run_resumed` are added to the listed types. (D17)
 - Q10. **Specs without AC IDs.** A target spec must define criteria as list items starting `AC-n`. Otherwise the run stops with a clear error. (D18)
+
+**Resolved (operator, 2026-11-29, during Phase 2 planning; see `docs/DECISIONS.md` D32-D43)**
+- Q11. **Failed agent calls.** Any failed call, including a usage limit, pauses the run, and `relay resume` continues it. Replaces D28. (D32)
+- Q12. **End of a real run in Phase 2.** It stops after the Builder finishes one task, with outcome `built_one_task`. (D33)
+- Q13. **Guard timing.** The guard is built in Phase 2, with AC-22 and the Analyst, Planner and Builder parts of AC-23. (D34)
+- Q14. **Call limits.** The lower of the agent file's and the config's limit applies. (D35)
+- Q15. **Git in tests.** A separate test group may run local Git only. (D36)
+- Q16. **Unreloaded plan edit at Gate 1.** Approve warns once and asks again. (D37)
+
+**Readings confirmed by approving the Phase 2 plan (2026-11-29)**
+- Dirty or non-repo targets are refused (AC-25), and `.relay/` is kept out of Git's view. (D38)
+- Branch and commit rules for `relay/integration`. (D39)
+- Spec copy for agents, structured results for all real roles. (D40)
+- Cleaned agent environment. (D41)
+- Runner selection and refused target settings. (D42)
+- Resume rules. (D43)
+
+**Resolved (operator, 2026-12-01, during Phase 3 planning; see `docs/DECISIONS.md` D50-D57)**
+- Q17. **Merging into the main branch.** AC-20 and AC-26 disagreed. Gate 2 shows the summary and prints the merge command, and Relay never merges. (D50)
+- Q18. **Integrate stage in real runs.** Skipped, with a logged note, until Phase 4. (D51)
+- Q19. **AgentSdkRunner.** Built in its own later phase, together with the SDK half of AC-33. (D52)
+- Q20. **Tester's test files.** Set by `testPaths` in the config, with defaults. (D53)
+- Readings confirmed by approving the Phase 3 plan: the Tester's rules (D54), the Reviewer's rules (D55), the budget prompt (D56), and the full run as the default (D57).

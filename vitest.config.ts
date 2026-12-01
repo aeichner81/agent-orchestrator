@@ -24,6 +24,8 @@ export default defineConfig({
           name: 'git',
           include: ['test/git/**/*.test.ts'],
           setupFiles: ['./test/git/setup.ts'],
+          // A full run starts many Git processes, which is slow on a busy Windows machine.
+          testTimeout: 60_000,
         },
       },
     ],

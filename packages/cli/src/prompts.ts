@@ -1,5 +1,6 @@
 import type { Operator } from '@agent-relay/core';
 import { formatNeedsHuman, formatPlan, formatSummary } from './format.js';
+import type { RealAgents } from './real.js';
 
 export interface CliIo {
   /** The folder that relative paths start from. */
@@ -7,12 +8,19 @@ export interface CliIo {
   /** Relay's own folder, holding agents/ and fixtures/. */
   relayRoot: string;
   out(line: string): void;
-  ask(prompt: string): Promise<string>;
+  /** The signal aborts when the answer is no longer wanted. */
+  ask(prompt: string, signal?: AbortSignal): Promise<string>;
+  /** Aborted by Ctrl+C. */
+  signal?: AbortSignal;
+  /** The agents' starting environment. Defaults to this process's. */
+  env?: Record<string, string | undefined>;
+  /** Replaces the Claude runner and Git, for tests. */
+  real?: (io: CliIo) => RealAgents;
 }
 
-async function askText(io: CliIo, prompt: string): Promise<string> {
+async function askText(io: CliIo, prompt: string, signal?: AbortSignal): Promise<string> {
   for (;;) {
-    const reply = (await io.ask(prompt)).trim();
+    const reply = (await io.ask(prompt, signal)).trim();
     if (reply) return reply;
   }
 }
@@ -22,9 +30,10 @@ async function choose<T extends string>(
   io: CliIo,
   prompt: string,
   choices: Array<[value: T, shortcut: string]>,
+  signal?: AbortSignal,
 ): Promise<T> {
   for (;;) {
-    const reply = (await io.ask(prompt)).trim().toLowerCase();
+    const reply = (await io.ask(prompt, signal)).trim().toLowerCase();
     const match = choices.find(([value, shortcut]) => reply === value || reply === shortcut);
     if (match) return match[0];
   }
@@ -32,38 +41,39 @@ async function choose<T extends string>(
 
 export function createPromptOperator(io: CliIo): Operator {
   return {
-    async askQuestion({ question, index, total }) {
+    async askQuestion({ question, index, total }, signal) {
       io.out(`\nQuestion ${index + 1} of ${total}: ${question}`);
-      return askText(io, '> ');
+      return askText(io, '> ', signal);
     },
 
-    async reviewPlan(view) {
+    async reviewPlan(view, signal) {
       io.out(formatPlan(view));
       return choose(io, '[a]pprove, [r]eject, or re[l]oad after editing tasks.json: ', [
         ['approve', 'a'],
         ['reject', 'r'],
         ['reload', 'l'],
-      ]);
+      ], signal);
     },
 
-    async resolveNeedsHuman(view) {
+    async resolveNeedsHuman(view, signal) {
       io.out(formatNeedsHuman(view));
       const retry: Array<['retry', string]> = view.canRetry ? [['retry', 'r']] : [];
       const action = await choose<'retry' | 'skip' | 'stop'>(
         io,
         `${view.canRetry ? '[r]etry with a note, ' : ''}[s]kip the task, or s[t]op the run: `,
         [...retry, ['skip', 's'], ['stop', 't']],
+        signal,
       );
       if (action !== 'retry') return { action };
-      return { action, note: await askText(io, 'Note for the Builder: ') };
+      return { action, note: await askText(io, 'Note for the Builder: ', signal) };
     },
 
-    async reviewFinal(summary) {
+    async reviewFinal(summary, signal) {
       io.out(formatSummary(summary));
       return choose(io, '[a]pprove or [r]eject merging relay/integration: ', [
         ['approve', 'a'],
         ['reject', 'r'],
-      ]);
+      ], signal);
     },
   };
 }

@@ -8,7 +8,9 @@ export const TaskStatusSchema = z.enum([
 ]);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
-export const RunOutcomeSchema = z.enum(['completed', 'rejected', 'plan_invalid', 'stopped', 'failed']);
+export const RunOutcomeSchema = z.enum([
+  'completed', 'rejected', 'plan_invalid', 'stopped', 'failed', 'built_one_task',
+]);
 export type RunOutcome = z.infer<typeof RunOutcomeSchema>;
 
 function event<T extends string, P extends z.ZodRawShape>(type: T, payload: P) {
@@ -30,6 +32,13 @@ export const RelayEventSchema = z.discriminatedUnion('type', [
     specPath: z.string(),
     targetDir: z.string(),
     demo: z.boolean(),
+    /** first_task is a Phase 2 real run, which stops after one build (D33). */
+    scope: z.enum(['all', 'first_task']),
+    cliVersion: z.string().nullable(),
+    /** The copy of the spec that agents read (D40). */
+    agentSpecPath: z.string(),
+    /** Whether the target had a CLAUDE.md, which every agent is told to read (AC-32). */
+    claudeMd: z.boolean(),
     criteria: strings,
     config: RelayConfigSchema,
   }),
@@ -77,7 +86,7 @@ export const RelayEventSchema = z.discriminatedUnion('type', [
     outputTokens: z.int().min(0),
   }),
   event('error', {
-    kind: z.enum(['plan_invalid', 'agent_failed']),
+    kind: z.enum(['plan_invalid', 'agent_failed', 'tool_blocked']),
     message: z.string(),
     errors: strings,
     source: z.enum(['planner', 'reload']).nullable(),
@@ -90,7 +99,13 @@ export const RelayEventSchema = z.discriminatedUnion('type', [
     planMarkdown: z.string(),
     source: z.enum(['planner', 'reload']),
   }),
-  event('run_paused', { reason: z.string(), spentUsd: z.number(), capUsd: z.number() }),
+  event('run_paused', {
+    kind: z.enum(['budget', 'agent_failed', 'rate_limit']),
+    reason: z.string(),
+    spentUsd: z.number(),
+    /** The run cap, when that is why it paused. */
+    capUsd: z.number().nullable(),
+  }),
   event('run_resumed', {}),
 ]);
 

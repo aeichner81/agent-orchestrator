@@ -276,16 +276,16 @@ describe('failures', () => {
     expect(ofType(events, 'merge')).toEqual([]);
   });
 
-  it('records an error and fails the run if an agent call fails', async () => {
+  it('records an error and pauses the run if an agent call fails (D32)', async () => {
     const { events, result } = await run({
       tasks: one,
       // A planner that never answers: there is no script entry for attempt 1.
       plans: [],
     });
-    expect(result.outcome).toBe('failed');
+    expect(result.outcome).toBe('paused');
     expect(ofType(events, 'error')[0]).toMatchObject({
       agent: 'planner', payload: { kind: 'agent_failed' },
     });
-    expect(events.at(-1)?.type).toBe('run_finished');
+    expect(events.at(-1)?.type).toBe('run_paused');
   });
 });

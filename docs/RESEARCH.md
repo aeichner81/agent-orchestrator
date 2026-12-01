@@ -99,6 +99,47 @@ Docs: https://code.claude.com/docs/en/agent-sdk/cost-tracking
 - Note: without `--bare`, `-p` runs the target project's `.claude/settings.json` hooks and `.mcp.json` servers **without a trust prompt**. Relay should warn if the target repo has them.
 - SDK: `settingSources: []` turns off user, project and local settings. `env` *replaces* the subprocess environment, so spread `process.env`.
 
+## 12. Checked with real calls (CLI 2.1.328, Windows, Pro login, 2026-11-29)
+
+Cleaned recordings are in `fixtures/recorded/`. Where this section and the sections above differ, this one was observed.
+
+**Flags that worked together:** `-p --output-format stream-json --verbose --model --tools --allowedTools --disallowedTools --permission-mode dontAsk --permission-prompts none --max-turns --max-budget-usd --setting-sources project --strict-mcp-config --settings --system-prompt-file --json-schema`, with the prompt on stdin. `--max-turns` and `--system-prompt-file` are missing from `claude --help` but work.
+
+**Structured output** works with `stream-json`. It is a tool named `StructuredOutput`, which appears in `init.tools`, and the PreToolUse hook **sees it**, so a guard must allow it. The value is in `result.structured_output`.
+
+**Hooks** (`PreToolUse`, matcher `*`, exec form `command` + `args`, path with spaces):
+- Run with `-p`, `dontAsk`, `--settings` and `--setting-sources project`. Stdin has `tool_name`, `tool_input`, `tool_use_id`, `cwd`, `session_id`, `permission_mode`.
+- The hook also runs for calls that the allow-list then denies.
+- With `onFailure: "block"`, a hook that exits 1 **blocks**, and so does one that times out.
+- **Without `onFailure`, a crashing hook lets the call through.** The setting is essential.
+
+**How a block shows up:** every block is listed in `result.permission_denials` (`tool_name`, `tool_use_id`, `tool_input`).
+- By a hook: the `tool_result` is an error starting `PreToolUse:<Tool> hook error:`. There is no `permission_denied` message.
+- By `dontAsk`: a `system/permission_denied` message with `decision_reason_type: "mode"`.
+- By a deny rule: `permission_denied` with `"rule"`, or only a `tool_result` error ("denied by your permission settings").
+
+**Permission rules:**
+- `--allowedTools "Edit(./**)"` lets `Write` work inside the working folder. Writes outside it are denied.
+- Reads outside the working folder are denied in `dontAsk`.
+- A compound command is denied if any part isn't allowed.
+- `--disallowedTools "Read(./.env*)" "Read(./**/.env*)"` blocks `Read` and `Grep` on `.env`, and a folder-wide `Grep` returns nothing from it.
+
+**Failures:**
+
+| Case | `subtype` | `is_error` | `terminal_reason` | Exit |
+|---|---|---|---|---|
+| Turn limit | `error_max_turns` | true | `max_turns` | 1 |
+| Cost limit | `error_max_budget_usd` | true | `budget_exhausted` | 1 |
+| Unknown model | **`success`** | true | `api_error` | 1 |
+
+So success means `is_error === false`, never `subtype` alone. Error results still carry `total_cost_usd`.
+
+**Usage limits:** a `rate_limit_event` line has `rate_limit_info` with `status` (`allowed` was observed), `resetsAt` (Unix seconds) and `rateLimitType` (`five_hour`). **A limit being reached was not observed.** Relay treats a `rejected` status, or `system/api_retry` with `error: "rate_limit"` (documented), as a limit.
+
+**Confirmed with Relay's own command line** (haiku, throwaway repo): `--settings` as inline JSON, a `--json-schema` generated from the zod task graph, allow rules with no bare `Read` (reads inside the folder still ran), the guard blocking `git push` and an outside write, and the allow-list blocking an unlisted command. A call stopped by Relay sends no result line, so **its cost is not known**.
+
+**Environment:** a `claude` started from inside the Claude desktop app inherits `CLAUDE_*` and `ANTHROPIC_*` variables, including `CLAUDE_CODE_SIMPLE`. These checks removed all of them, and the subscription login still worked (`apiKeySource: "none"`).
+
 ## 11. Windows notes (operator is on Windows)
 
 - The SDK binary on Windows is `claude.exe`. `pathToClaudeCodeExecutable` can point to an installed `claude`.

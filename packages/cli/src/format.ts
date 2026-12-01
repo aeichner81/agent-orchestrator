@@ -27,6 +27,13 @@ export function formatPlan(view: PlanView): string {
     `Full plan:  ${join(view.planDir, 'PLAN.md')}`,
     `Task graph: ${join(view.planDir, 'tasks.json')}`,
     ...refused,
+    ...(view.unusedEdit
+      ? [
+          '',
+          'Warning: tasks.json was changed but not reloaded, so approving would ignore your change.',
+          'Reload to use it. Approving again uses the last valid plan, shown above.',
+        ]
+      : []),
   ].join('\n');
 }
 

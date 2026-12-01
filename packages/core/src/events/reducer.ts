@@ -46,7 +46,9 @@ export type TaskStep =
   | { kind: 'verdict'; stage: 'test' | 'review'; callId: string; result: TestResult }
   | { kind: 'merge'; callId: string; result: TestResult }
   | { kind: 'handoff'; handoff: HandoffStep }
-  | { kind: 'advance'; to: TaskStatus };
+  | { kind: 'advance'; to: TaskStatus }
+  /** Built in a one-task run, which ends here (D33). */
+  | { kind: 'built' };
 
 export interface Rejection {
   by: 'tester' | 'reviewer';
@@ -78,6 +80,12 @@ export interface RunState {
   specPath: string;
   targetDir: string;
   demo: boolean;
+  scope: 'all' | 'first_task';
+  cliVersion: string | null;
+  agentSpecPath: string;
+  claudeMd: boolean;
+  /** Whether any Builder has run, so the target may hold unfinished work (D43). */
+  builderStarted: boolean;
   criteria: string[];
   config: RelayConfig;
   startedAt: string;
@@ -114,7 +122,13 @@ export const roundsOf = (task: TaskState) => task.history.length + 1;
 
 function initialState(event: EventOf<'run_started'>): RunState {
   const { runId, specPath, targetDir, demo, criteria, config } = event.payload;
+  const { scope, cliVersion, agentSpecPath, claudeMd } = event.payload;
   return {
+    scope,
+    cliVersion,
+    agentSpecPath,
+    claudeMd,
+    builderStarted: false,
     runId,
     status: 'running',
     outcome: null,
@@ -201,7 +215,9 @@ function onAgentFinished(state: RunState, event: EventOf<'agent_finished'>): voi
     };
   } else {
     const task = taskFor(state, event.taskId);
-    if (result.kind === 'build') {
+    if (result.kind === 'build' && state.scope === 'first_task') {
+      task.step = { kind: 'built' };
+    } else if (result.kind === 'build') {
       task.step = { kind: 'handoff', handoff: forward(state, task, 'build') };
     } else if (result.kind === 'integrate') {
       task.step = { kind: 'merge', callId, result };
@@ -279,6 +295,7 @@ function apply(state: RunState, event: RelayEvent): void {
       throw new Error('run_started can only be the first event');
     case 'agent_started':
       state.running[event.payload.callId] = { role: event.payload.role, taskId: event.taskId };
+      if (event.payload.role === 'builder') state.builderStarted = true;
       break;
     case 'agent_finished':
       onAgentFinished(state, event);
@@ -346,10 +363,12 @@ function apply(state: RunState, event: RelayEvent): void {
       break;
     case 'run_paused':
       state.status = 'paused';
+      state.message = event.payload.reason;
       break;
     case 'run_resumed':
       // Calls that were in progress when the run stopped never finished, so they run again.
       state.status = 'running';
+      state.message = null;
       state.running = {};
       break;
     case 'run_finished':

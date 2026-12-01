@@ -1,28 +1,34 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { NodeStore, startRun, type RunResult } from '@agent-relay/core';
+import {
+  InterruptedError, loadConfig, NodeStore, readRunState, resumeRun, runDirOf, startRun,
+  type EngineDeps, type RunResult,
+} from '@agent-relay/core';
 import { demoSpecPath, loadDemo } from './demo.js';
-import type { CliIo } from './prompts.js';
+import { progressLine } from './progress.js';
+import { createPromptOperator, type CliIo } from './prompts.js';
+import { createRealAgents, realRunNotes } from './real.js';
 
 const USAGE = `Usage:
+  relay run --spec <file> [--repo <folder>]
   relay run --demo [--repo <folder>] [--spec <file>]
+  relay resume <run-id> [--repo <folder>]
 
-  --demo          Run with scripted agents. No API calls, and nothing to answer.
-  --repo <folder> The target folder. Defaults to the current folder.
   --spec <file>   The spec. In demo mode it defaults to the tip calculator sample.
+  --repo <folder> The target Git repository. Defaults to the current folder.
+  --demo          Run with scripted agents. No API calls, and nothing to answer.
   --help          Show this help.
 
-Real runs arrive in Phase 2, "relay resume" in Phase 4 and "relay ui" in Phase 5.`;
-
-const LATER: Record<string, string> = {
-  resume: '"relay resume" arrives in Phase 4.',
-  ui: '"relay ui" arrives in Phase 5.',
-};
+A real run uses Claude Code on your own sign-in. For now it stops after the Builder has built
+one task. "relay ui" arrives in Phase 5.`;
 
 function isFolder(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
 }
+
+const resumeCommand = (runId: string, targetDir: string) =>
+  `relay resume ${runId} --repo "${targetDir}"`;
 
 function report(io: CliIo, result: RunResult): number {
   const { state, outcome } = result;
@@ -33,8 +39,90 @@ function report(io: CliIo, result: RunResult): number {
   }
   io.out(`Events: ${join(result.runDir, 'events.jsonl')}`);
   io.out(`Report: ${join(result.runDir, 'REPORT.md')}`);
-  if (outcome === 'paused') return 2;
-  return outcome === 'completed' || outcome === 'rejected' ? 0 : 1;
+  if (outcome === 'paused') {
+    io.out(`To carry on: ${resumeCommand(result.runId, state.targetDir)}`);
+    if (state.cost.totalUsd >= state.config.budget.maxUsdPerRun) {
+      io.out('The run cap is used up, so resuming will pause again. Raising it arrives in Phase 3.');
+    }
+    return 2;
+  }
+  return ['completed', 'rejected', 'built_one_task'].includes(outcome) ? 0 : 1;
+}
+
+/** Runs the engine, turning Ctrl+C into a message about how to resume. */
+async function drive(io: CliIo, targetDir: string, run: () => Promise<RunResult>): Promise<number> {
+  try {
+    return report(io, await run());
+  } catch (error) {
+    if (!(error instanceof InterruptedError)) throw error;
+    io.out(`\nInterrupted. To carry on: ${resumeCommand(error.runId, targetDir)}`);
+    return 2;
+  }
+}
+
+const baseDeps = (io: CliIo) => ({
+  relayRoot: io.relayRoot,
+  store: new NodeStore(),
+  ...(io.signal ? { signal: io.signal } : {}),
+});
+
+function demoDeps(io: CliIo): EngineDeps {
+  return { ...baseDeps(io), ...loadDemo(io) };
+}
+
+/** Builds the real agents and checks everything that must be true before they are used. */
+async function realDeps(io: CliIo, targetDir: string) {
+  for (const line of realRunNotes(io.env ?? process.env)) io.out(line);
+  const { runner, workspace } = (io.real ?? createRealAgents)(io);
+  const { cliVersion } = await runner.preflight(targetDir);
+  const deps: EngineDeps = {
+    ...baseDeps(io),
+    runner,
+    workspace,
+    operator: createPromptOperator(io),
+    onEvent: (event) => {
+      const line = progressLine(event);
+      if (line !== null) io.out(line);
+    },
+  };
+  return { deps, cliVersion };
+}
+
+function checkRunner(runner: string): void {
+  if (runner === 'sdk') throw new Error('The Agent SDK runner arrives in Phase 3. Remove "runner" to use Claude Code.');
+  if (runner === 'fake') throw new Error('The scripted runner works only with --demo.');
+}
+
+interface Options {
+  demo?: boolean;
+  spec?: string;
+}
+
+async function start(io: CliIo, targetDir: string, options: Options): Promise<number> {
+  if (options.demo) {
+    const specPath = options.spec ? resolve(io.cwd, options.spec) : demoSpecPath(io.relayRoot);
+    io.out('Agent Relay demo: scripted agents, no API calls. Costs shown are made-up estimates.');
+    const deps = demoDeps(io);
+    return drive(io, targetDir, () => startRun({ specPath, targetDir, demo: true }, deps));
+  }
+  if (!options.spec) throw new Error(`A real run needs --spec <file>, or use --demo.\n\n${USAGE}`);
+  const specPath = resolve(io.cwd, options.spec);
+  if (!statSync(specPath, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error(`Spec not found: ${specPath}`);
+  }
+  checkRunner(loadConfig({ relayRoot: io.relayRoot, targetDir }).runner);
+  const { deps, cliVersion } = await realDeps(io, targetDir);
+  return drive(io, targetDir, () =>
+    startRun({ specPath, targetDir, scope: 'first_task', cliVersion }, deps),
+  );
+}
+
+async function resume(io: CliIo, targetDir: string, runId: string): Promise<number> {
+  // The ID becomes a folder name, so it can't be allowed to lead anywhere else.
+  if (!/^[A-Za-z0-9_-]+$/.test(runId)) throw new Error(`That is not a run ID: ${runId}`);
+  const state = await readRunState(new NodeStore(), runDirOf(targetDir, runId));
+  const deps = state.demo ? demoDeps(io) : (await realDeps(io, targetDir)).deps;
+  return drive(io, targetDir, () => resumeRun({ targetDir, runId }, deps));
 }
 
 async function run(argv: string[], io: CliIo): Promise<number> {
@@ -48,31 +136,28 @@ async function run(argv: string[], io: CliIo): Promise<number> {
       help: { type: 'boolean', short: 'h' },
     },
   });
-  const [command, ...extra] = positionals;
+  const [command, ...rest] = positionals;
   if (values.help || !command) {
     io.out(USAGE);
     return 0;
   }
-  const later = LATER[command];
-  if (later) throw new Error(later);
-  if (command !== 'run') throw new Error(`Unknown command: ${command}\n\n${USAGE}`);
-  if (extra.length > 0) throw new Error(`Unexpected argument: ${extra[0]}\n\n${USAGE}`);
-  if (!values.demo) throw new Error('Real runs arrive in Phase 2. For now, use: relay run --demo');
+  if (command === 'ui') throw new Error('"relay ui" arrives in Phase 5.');
+  if (command !== 'run' && command !== 'resume') {
+    throw new Error(`Unknown command: ${command}\n\n${USAGE}`);
+  }
+  const runId = command === 'resume' ? rest.shift() : undefined;
+  if (command === 'resume' && !runId) throw new Error(`"relay resume" needs a run ID.\n\n${USAGE}`);
+  if (rest.length > 0) throw new Error(`Unexpected argument: ${rest[0]}\n\n${USAGE}`);
+  if (runId && (values.demo || values.spec)) {
+    throw new Error('"relay resume" takes only --repo. A run keeps the spec it started with.');
+  }
 
   const targetDir = resolve(io.cwd, values.repo ?? '.');
   if (!isFolder(targetDir)) throw new Error(`The target is not a folder: ${targetDir}`);
-  const specPath = values.spec ? resolve(io.cwd, values.spec) : demoSpecPath(io.relayRoot);
-
-  io.out('Agent Relay demo: scripted agents, no API calls. Costs shown are made-up estimates.');
-  const { runner, operator } = loadDemo(io);
-  const result = await startRun(
-    { specPath, targetDir, demo: true },
-    { relayRoot: io.relayRoot, runner, operator, store: new NodeStore() },
-  );
-  return report(io, result);
+  return runId ? resume(io, targetDir, runId) : start(io, targetDir, values);
 }
 
-/** Returns the exit code: 0 for success, 1 for a problem and 2 for a paused run. */
+/** Returns the exit code: 0 for success, 1 for a problem and 2 for a run that can be resumed. */
 export async function main(argv: string[], io: CliIo): Promise<number> {
   try {
     return await run(argv, io);

@@ -3,6 +3,9 @@ import type { AgentInput, AgentRole } from '../runners/types.js';
 /** The agent's input as text. Its system prompt comes from its definition. */
 export function buildPrompt(input: AgentInput): string {
   const parts = [`Spec: ${input.specPath}`];
+  if (input.projectRules) {
+    parts.push(`Read CLAUDE.md at ${input.projectRules} before you start, and follow it.`);
+  }
   const { task } = input;
   if (task) {
     parts.push(

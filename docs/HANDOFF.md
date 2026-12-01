@@ -2,36 +2,47 @@
 
 This note lets a new session continue from where the last one stopped.
 
-## Done
-- Planning: `specs/001-agent-relay.md` (approved, revision 2 adds Q7-Q10), `docs/PLAN.md`, `docs/RESEARCH.md` and `docs/DECISIONS.md` (D1-D31). D28-D31 were accepted on 2026-11-28.
-- **Phase 1 is built**: npm workspaces (`packages/core`, `packages/cli`), task-graph validation, config and agent loading, event log and reducer, FakeRunner, engine (gates, scheduler, task loop, budget pause, resume), `REPORT.md`, and `relay run --demo`.
-- It is on the `phase-1` branch, in pull request #1 into `main`: https://github.com/aeichner81/agent-orchestrator/pull/1
-- Verified on Windows (Node 24.5, npm 11.5.1): 202 tests pass, and lint and build pass (last run after the timeout fix). `npx relay run --demo` completed before the Phase 1 commit.
-- CI (Ubuntu, Node 20): on the first commit, the push run passed. The pull request run failed because one resume test took 5,024 ms against Vitest's 5,000 ms default. Commit `07033f2` gives the two resume-after-every-event tests 30 s, and the checks then passed.
+## Where things are
+- Phase 1 is merged into `main` (pull request #1, `de57288`), and CI passed there.
+- **Phase 2 is built** on the local `phase-2` branch. Nothing is committed or pushed.
+- Plan and decisions: `docs/PLAN.md`, `docs/DECISIONS.md` (D32-D49 agreed), spec revision 3 (Q11-Q16).
+
+## What Phase 2 added
+- `ClaudeCodeRunner` (headless `claude -p`) for the Analyst, Planner and Builder.
+- The guard hook (`packages/core/src/guard/`), which fails closed.
+- Pause on any failed call, and `relay resume`.
+- Local Git handling: dirty-repo refusal, `relay/integration`, engine commits.
+- `relay run --spec`, which stops after one task. A warning for an unreloaded plan edit.
+- A second test group, `test/git/`, that may run local Git only.
+
+## Verified
+- Windows (Node 24.5): `npm test` (505 tests), lint, build and `relay run --demo`.
+- Real CLI 2.1.328, T0 spike: see `docs/RESEARCH.md` section 12. Cleaned recordings are in `fixtures/recorded/`.
+- Real end-to-end run of the engine, **all agents on haiku**, scripted answers, throwaway repo: blocked `git push` and an outside write, interrupted during the Builder, resumed, one commit, `main` unchanged, 3 target tests passing.
+- The `relay run` command passes its real preflight and refuses a non-repo and a dirty repo without changing them.
 
 ## Not verified
-- CI showed one warning per run on the runs that were looked at. Nobody has read it.
-- Nothing was tested on Node 20 locally.
-- The interactive prompts are tested in-process only. No CLI command reaches them until real runs arrive in Phase 2.
+- The owner's real run with the default models (Opus Planner, Sonnet Builder).
+- Prompts and Ctrl+C in a real terminal. The interruption was tested through the engine's abort signal.
+- `relay resume` as a command with the real CLI (the engine's resume was run for real).
+- That an interrupted call leaves no child process behind.
+- A real usage limit. Its test data is built from documented fields.
+- CI for Phase 2 (needs a push). Nothing was run locally on Node 20 or Ubuntu.
+- The T5, T6 and T7 tests were written before the code but not run before it. Afterwards, breaking the commit step, the plan warning and the dirty check each made tests fail. The T5 runner tests had no such check.
 
-## Waiting on the owner
-- Review and merge pull request #1.
-
-## Tooling notes
-- The GitHub CLI (`gh`) wasn't found on the owner's machine, so the pull request was created in the browser. The desktop app couldn't link it, so it isn't tracking CI.
-- npm 11.5.1 crashed resolving dependencies without a lockfile (D31). Adding packages might trigger it again. `npx npm@11.21.3 install` created the lockfile.
-
-## Open points for Phase 2 planning
-- D28 is agreed for Phase 1, with a revisit before Phase 2: should a real agent call that fails for a temporary reason still end the run for good?
-- An agent file has `maxBudgetUsd` and `maxTurns`, and the config has `maxUsdPerCall` and `maxTurnsPerCall`. The spec doesn't say which wins. Phase 1 passes both to the runner.
-- If the run ends while an operator prompt is waiting (an agent fails, for example), the prompt isn't cancelled. The real CLI needs to cancel it.
-- At Gate 1, choosing approve after editing `tasks.json` without reload uses the last valid plan and ignores the edit. A warning would help (a suggestion, not in the spec).
-- Re-check `docs/RESEARCH.md` against the live docs.
-
-## For later phases
-- The AC-9 test trap blocks all child processes. Phase 4's tests on a temporary git repo (and possibly AC-25 and AC-26 earlier) need a decision, for example a separate test project that allows only local `git`.
-- `relay resume` has no CLI command yet. `resumeRun` exists in core (Phase 4).
+## Known limits
+- **The guard is not a sandbox.** Code the Builder writes and runs through `npm test` is not checked. Use a throwaway target.
+- **Cost is under-counted** for a call that Relay stops (interrupt or usage limit), because no result arrives. The run cap uses the same total.
+- A run paused at the run cap stays paused until Phase 3. A run paused at a per-call cap may hit it again, because resume keeps the run's settings.
+- The Builder can't install packages. The target's tests must run without an install.
 
 ## Next steps
-1. The owner reviews, tests and merges pull request #1.
-2. Plan Phase 2 in plan mode.
+1. The owner does a real run and reviews.
+2. Commit, push and open a pull request when the owner asks.
+3. Plan Phase 3 in plan mode.
+
+## For later phases
+- Phase 3 must add Tester and Reviewer rules to the guard (today only the Builder may write or run), their tool lists and result schemas in `runners/claude/args.ts`, and `parse.ts`.
+- Phase 4: the guard root becomes the task's worktree, so re-check AC-5.
+- CI showed one warning per run in Phase 1 that nobody has read.
+- `gh` is installed at `C:\Program Files\GitHub CLI\`.

@@ -8,6 +8,9 @@ const ScriptedEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('tool_used'), tool: z.string(), summary: z.string() }),
   z.strictObject({ type: z.literal('message'), text: z.string() }),
   z.strictObject({
+    type: z.literal('tool_blocked'), tool: z.string(), summary: z.string(), reason: z.string(),
+  }),
+  z.strictObject({
     type: z.literal('cost_update'),
     costUsd: z.number().min(0),
     inputTokens: z.int().min(0),

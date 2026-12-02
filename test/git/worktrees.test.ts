@@ -192,6 +192,22 @@ describe('what a task changed', () => {
   });
 });
 
+describe('the patch of a commit (AC-38, D68)', () => {
+  it('shows one commit, and for a merge what it brought in', async () => {
+    const dir = await repo();
+    const tree = await build(dir, 'T1', 'one.txt', '1\n');
+    const first = git(tree, 'rev-parse', 'HEAD');
+    put(tree, 'two.txt', '2\n');
+    await workspace.commitAll(tree, 'more m2', 'm2', 'relay/task-T1');
+    expect(await workspace.diffOfCommit(tree, first)).toContain('one.txt');
+    expect(await workspace.diffOfCommit(tree, first)).not.toContain('two.txt');
+    const merged = await merge(dir, 'T1');
+    const patch = await workspace.diffOfCommit(dir, merged);
+    expect(patch).toContain('+1');
+    expect(patch).toContain('+2');
+  });
+});
+
 describe('merging a task (AC-19, D63)', () => {
   it('stages the result without committing, then commits it', async () => {
     const dir = await repo();

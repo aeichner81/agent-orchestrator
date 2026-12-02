@@ -2,6 +2,15 @@ import type { Operator } from '@agent-relay/core';
 import { formatBudget, formatNeedsHuman, formatPlan, formatSummary } from './format.js';
 import type { RealAgents } from './real.js';
 
+/** What `relay ui` serves (D70, D71). */
+export interface UiOptions {
+  repo: string;
+  runId?: string;
+  staticDir: string;
+  port: number;
+  open: boolean;
+}
+
 export interface CliIo {
   /** The folder that relative paths start from. */
   cwd: string;
@@ -16,6 +25,8 @@ export interface CliIo {
   env?: Record<string, string | undefined>;
   /** Replaces the Claude runner and Git, for tests. */
   real?: (io: CliIo) => RealAgents;
+  /** Replaces the dashboard server, for tests. */
+  ui?: (options: UiOptions, io: CliIo) => Promise<void>;
 }
 
 async function askText(io: CliIo, prompt: string, signal?: AbortSignal): Promise<string> {

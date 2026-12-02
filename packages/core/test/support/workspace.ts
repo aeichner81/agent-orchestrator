@@ -29,6 +29,7 @@ export function fakeWorkspace(overrides: Partial<Workspace> = {}) {
       return `${String(commits.length).padStart(7, '0')}abcdef`;
     },
     diffFor: async () => DIFF,
+    diffOfCommit: async () => DIFF.patch,
     startMerge: async () => ({ status: 'ready' }),
     commitMerge: async (_dir, message, resolved) => {
       merges.push({ message, resolved: resolved ?? [] });

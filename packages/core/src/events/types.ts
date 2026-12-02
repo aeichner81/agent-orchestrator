@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RelayConfigSchema } from '../config/config.js';
+import { RelayConfigSchema } from '../config/schema.js';
 import { TaskGraphSchema } from '../graph/schema.js';
 import { AgentResultSchema, AgentRoleSchema } from '../runners/types.js';
 

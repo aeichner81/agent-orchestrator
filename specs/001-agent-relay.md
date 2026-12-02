@@ -1,5 +1,6 @@
 # Spec 001: Agent Relay (multi-agent orchestrator)
 Status: Approved (owner, 2026-11-23)
+Revision 6 (2026-12-02): records the owner's answers Q25-Q27 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 5 (2026-12-02): records the owner's answers Q21-Q24 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 4 (2026-12-01): records the owner's answers Q17-Q20 in section 8. AC-20 is amended: Gate 2 shows the merge command and Relay never merges. The other AC wording is unchanged.
 Revision 3 (2026-11-29, rebuilt 2026-12-01): records the owner's answers Q11-Q16 and the Phase 2 readings in section 8. The wording of the ACs and NFRs is unchanged.
@@ -181,3 +182,9 @@ AC-1 to AC-9 are the acceptance criteria from `SPEC.md`, in their original order
 - Q23. **Parallel real runs.** They follow `maxParallel`. (D60)
 - Q24. **Phase size.** One phase. (D61)
 - Readings confirmed by approving the Phase 4 plan: branches and worktrees (D62), merging (D63), failed integration (D64), conflicts (D65), agent context (D66), transcripts and resume (D67).
+
+**Resolved (operator, 2026-12-02, during Phase 5 planning; see `docs/DECISIONS.md` D68-D73)**
+- Q25. **Where the dashboard's diffs come from.** Patch files saved in the run folder. (D68)
+- Q26. **Swimlane layout.** By order of events. (D69)
+- Q27. **Which run `relay ui` shows.** The named run, or the newest. (D70)
+- Readings confirmed by approving the Phase 5 plan: the read-only local server (D71), lanes and meters (D72), new dependencies (D73).

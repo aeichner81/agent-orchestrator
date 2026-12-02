@@ -137,7 +137,7 @@ describe('command-line errors', () => {
     [['run'], /--spec.*--demo/s],
     [['run', '--spec', 'SPEC.md'], /spec not found/i],
     [['resume', 'abc'], /no events/i],
-    [['ui'], /Phase 5/],
+    [['run', '--demo', '--port', '5000'], /relay ui/],
     [['dance'], /unknown command.*dance/i],
     [['run', '--demo', '--fast'], /--fast/],
     [['run', '--demo', '--repo'], /--repo/],

@@ -11,7 +11,7 @@
   "scripts": {
     "test": "vitest run",
     "lint": "eslint .",
-    "build": "tsc -b packages/core packages/cli && tsc -p tsconfig.test.json"
+    "build": "tsc -b packages/core packages/cli && tsc -p tsconfig.test.json && tsc -p packages/dashboard && vite build packages/dashboard"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

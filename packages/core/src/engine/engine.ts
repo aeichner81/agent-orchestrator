@@ -40,6 +40,8 @@ export class InterruptedError extends Error {
   }
 }
 
+/** The most of a patch that is kept for the dashboard (D68). */
+const MAX_SAVED_PATCH_CHARS = 200_000;
 /** The most of a task's patch that goes into the Reviewer's prompt. */
 const MAX_PATCH_CHARS = 50_000;
 
@@ -335,6 +337,21 @@ class Execution {
     return result;
   }
 
+  /** D68: a patch for the dashboard. It is only for looking at, so a failure doesn't stop the run. */
+  private async saveDiff(call: AgentCall, read: () => Promise<string>): Promise<void> {
+    try {
+      const patch = await read();
+      if (!patch) return;
+      const text = patch.length > MAX_SAVED_PATCH_CHARS
+        ? `${patch.slice(0, MAX_SAVED_PATCH_CHARS)}\n(The patch was cut short.)\n`
+        : patch;
+      const name = `${call.role}-${call.taskId}-${call.attempt}.patch`;
+      await this.deps.store.writeText(join(this.log.runDir, 'diffs', name), text);
+    } catch {
+      // The dashboard says there is no diff for this block.
+    }
+  }
+
   /** Opens the task's worktree and gives the agent what it can only read from inside it. */
   private async enterTree(workspace: Workspace, call: AgentCall): Promise<void> {
     const { targetDir, runId, agentSpecPath, claudeMd, tasks } = this.state;
@@ -354,7 +371,10 @@ class Execution {
       const { conflicts } = await this.locked(() => workspace.updateTask(targetDir, taskId));
       if (conflicts.length > 0) call.input.conflicts = conflicts;
     }
-    if (call.role === 'reviewer') call.input.diff = await this.diffFor(workspace, taskId);
+    if (call.role === 'reviewer') {
+      call.input.diff = await this.diffFor(workspace, taskId);
+      await this.saveDiff(call, async () => call.input.diff!.patch);
+    }
     call.prompt = buildPrompt(call.input);
   }
 
@@ -407,7 +427,8 @@ class Execution {
         if (failure === null) {
           const title = call.input.task?.title ?? 'task';
           const message = `Merge ${taskId}: ${title}\n\nRelay-Task: ${taskId}\nRelay-Merge: ${runId} ${taskId}`;
-          await this.locked(() => workspace.commitMerge(targetDir, message, conflicts));
+          const sha = await this.locked(() => workspace.commitMerge(targetDir, message, conflicts));
+          await this.saveDiff(call, () => workspace.diffOfCommit(targetDir, sha));
         } else {
           await this.locked(() => workspace.abortMerge(targetDir));
         }
@@ -458,6 +479,7 @@ class Execution {
     // A Tester may find the tests it needs already exist. A Builder that changes nothing has failed (D39).
     if (!sha && call.role === 'tester') return;
     if (!sha) throw new Error('The Builder changed nothing, so there is nothing to commit');
+    await this.saveDiff(call, () => workspace.diffOfCommit(call.cwd, sha));
     await this.emit({
       type: 'message', agent: 'engine', taskId: call.taskId,
       payload: {

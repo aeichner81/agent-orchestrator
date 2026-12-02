@@ -16,6 +16,8 @@ export interface GuardContext {
   testPaths: string[];
   /** The one command the Tester may run (D54). */
   testCommand: string;
+  /** The only files the Integrator may change: those in conflict (D65). */
+  editable?: string[];
   realpath?: (path: string) => string;
 }
 
@@ -23,8 +25,12 @@ export type GuardDecision = { allow: true } | { allow: false; reason: string };
 
 const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'StructuredOutput']);
 const KNOWN_TOOLS = new Set([...READ_TOOLS, 'Write', 'Edit', 'Bash']);
-/** The Analyst, Planner and Reviewer never change or run anything (AC-23). */
-const WRITING_ROLES: ReadonlySet<AgentRole> = new Set(['builder', 'tester']);
+/** What a role may do beyond reading. The Analyst, Planner and Reviewer get nothing (AC-23). */
+const CHANGING_TOOLS: Partial<Record<AgentRole, string[]>> = {
+  builder: ['Write', 'Edit', 'Bash'],
+  tester: ['Write', 'Edit', 'Bash'],
+  integrator: ['Edit'],
+};
 
 const allow: GuardDecision = { allow: true };
 const deny = (reason: string): GuardDecision => ({ allow: false, reason });
@@ -52,7 +58,7 @@ function testerCommandProblem(paths: RepoPaths, command: string, testCommand: st
 
 export function checkToolCall(tool: string, input: unknown, context: GuardContext): GuardDecision {
   if (!KNOWN_TOOLS.has(tool)) return deny(`the tool ${tool} is not allowed`);
-  if (!WRITING_ROLES.has(context.role) && !READ_TOOLS.has(tool)) {
+  if (!READ_TOOLS.has(tool) && !CHANGING_TOOLS[context.role]?.includes(tool)) {
     return deny(`the ${context.role} may not use ${tool}`);
   }
   if (tool === 'StructuredOutput') return allow;
@@ -86,6 +92,13 @@ export function checkToolCall(tool: string, input: unknown, context: GuardContex
     const relative = paths.repoRelative(value);
     if (relative === null || !matchesAny(context.testPaths, relative, paths.ignoreCase)) {
       return deny(`${value} is not a test file, and the Tester may change test files only`);
+    }
+  }
+  if (context.role === 'integrator') {
+    const relative = paths.repoRelative(value);
+    const plain = (path: string) => (paths.ignoreCase ? path.toLowerCase() : path);
+    if (relative === null || !(context.editable ?? []).some((file) => plain(file) === plain(relative))) {
+      return deny(`${value} is not in conflict, and the Integrator may change conflicted files only`);
     }
   }
   return allow;

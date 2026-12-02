@@ -39,8 +39,8 @@ export const RelayEventSchema = z.discriminatedUnion('type', [
     agentSpecPath: z.string(),
     /** Whether the target had a CLAUDE.md, which every agent is told to read (AC-32). */
     claudeMd: z.boolean(),
-    /** "skip" in a real run until worktrees exist: there is nothing to merge (D51). */
-    integrate: z.enum(['run', 'skip']).optional(),
+    /** "relay": a real run, where Relay merges (D58). "run": the scripted Integrator. "skip": logs from Phase 3. */
+    integrate: z.enum(['run', 'skip', 'relay']).optional(),
     criteria: strings,
     config: RelayConfigSchema,
   }),

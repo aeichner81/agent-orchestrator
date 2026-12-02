@@ -69,11 +69,13 @@ export class ClaudeCodeRunner implements Runner {
         while ((newline = buffered.indexOf('\n')) >= 0) {
           const line = buffered.slice(0, newline);
           buffered = buffered.slice(newline + 1);
+          if (line.trim()) call.transcript?.(line.replace(/\r$/, ''));
           yield* parser.push(line);
           signal.throwIfAborted();
           if (parser.failure) throw parser.failure;
         }
       }
+      if (buffered.trim()) call.transcript?.(buffered);
       if (buffered) yield* parser.push(buffered);
       const { exitCode, stderr } = await child.done();
       ended = true;

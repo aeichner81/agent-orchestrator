@@ -10,8 +10,9 @@ const GuardConfigSchema = z.strictObject({
   protectedPaths: z.array(z.string()),
   testPaths: z.array(z.string()),
   testCommand: z.string(),
+  editable: z.array(z.string()).default([]),
 });
-export type GuardConfig = z.infer<typeof GuardConfigSchema>;
+export type GuardConfig = z.input<typeof GuardConfigSchema>;
 
 const HookInputSchema = z.object({ tool_name: z.string().min(1), tool_input: z.unknown() });
 

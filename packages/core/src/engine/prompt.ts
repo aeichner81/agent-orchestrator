@@ -22,6 +22,11 @@ export function buildPrompt(input: AgentInput): string {
     parts.push(`The operator's answers:\n${answers}`);
   }
   if (input.feedback.length > 0) parts.push(`This was sent back to you:\n${input.feedback.join('\n\n')}`);
+  if (input.conflicts) {
+    parts.push(
+      `These files hold merge conflict markers: ${input.conflicts.join(', ')}\nResolve every one, changing only the conflicting sections.`,
+    );
+  }
   if (input.testing) {
     parts.push(
       `Run the tests with: ${input.testing.command}\nYou may change only files that match: ${input.testing.paths.join(', ')}\n` +

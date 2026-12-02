@@ -51,7 +51,7 @@ export type TaskStep =
   | { kind: 'built' };
 
 export interface Rejection {
-  by: 'tester' | 'reviewer';
+  by: 'tester' | 'reviewer' | 'integrator';
   round: number;
   details: string[];
 }
@@ -86,7 +86,7 @@ export interface RunState {
   cliVersion: string | null;
   agentSpecPath: string;
   claudeMd: boolean;
-  integrate: 'run' | 'skip';
+  integrate: 'run' | 'skip' | 'relay';
   /** Why the run is paused, while it is (D32, D56). */
   pause: { kind: 'budget' | 'agent_failed' | 'rate_limit'; cap: 'run' | 'call_usd' | 'call_turns' | null } | null;
   /** Call caps the operator raised. They replace the agent files' own limits (D56). */
@@ -215,6 +215,9 @@ function forward(state: RunState, task: TaskState, stage: TaskStage): HandoffSte
 
 export function describeRejection(rejection: Rejection): string {
   const points = rejection.details.map((point, i) => `${i + 1}. ${point}`).join('\n');
+  if (rejection.by === 'integrator') {
+    return `Integration failed (round ${rejection.round}):\n${rejection.details.join('\n')}`;
+  }
   return rejection.by === 'tester'
     ? `Tester reported a failure (round ${rejection.round}):\n${rejection.details.join('\n')}`
     : `Reviewer requested changes (round ${rejection.round}):\n${points}`;
@@ -241,8 +244,11 @@ function onAgentFinished(state: RunState, event: EventOf<'agent_finished'>): voi
       task.step = { kind: 'built' };
     } else if (result.kind === 'build') {
       task.step = { kind: 'handoff', handoff: forward(state, task, 'build') };
-    } else if (result.kind === 'integrate') {
+    } else if (result.kind === 'integrate' && result.merged) {
       task.step = { kind: 'merge', callId, result };
+    } else if (result.kind === 'integrate') {
+      // AC-19: back to the Builder with the failure output.
+      sendBack(state, task, { by: 'integrator', round: roundsOf(task), details: [result.output] }, 'integration failed');
     } else {
       task.step = { kind: 'verdict', stage: result.kind, callId, result };
     }
@@ -258,7 +264,11 @@ function onVerdict(state: RunState, event: EventOf<'verdict'>): void {
     task.step = { kind: 'handoff', handoff: forward(state, task, stage) };
     return;
   }
-  const rejection: Rejection = { by: role, round, details };
+  sendBack(state, task, { by: role, round, details }, verdict === 'fail' ? 'tests failed' : 'changes requested');
+}
+
+/** A rejection by the Tester, the Reviewer or integration. They share one round counter (D19). */
+function sendBack(state: RunState, task: TaskState, rejection: Rejection, why: string): void {
   task.history.push(rejection);
   task.rejections += 1;
   task.feedback = [describeRejection(rejection)];
@@ -267,15 +277,13 @@ function onVerdict(state: RunState, event: EventOf<'verdict'>): void {
   task.step = {
     kind: 'handoff',
     handoff: {
-      from: agentId(role, task.id),
+      from: agentId(rejection.by, task.id),
       to: exhausted ? 'operator' : agentId('builder', task.id),
       reason: exhausted
         ? `rejected ${task.rejections} times, which is over the limit of ${state.config.maxReviewRounds}`
-        : verdict === 'fail'
-          ? 'tests failed'
-          : 'changes requested',
+        : why,
       rejection: true,
-      details,
+      details: rejection.details,
       next: exhausted ? 'needs_human' : 'building',
     },
   };

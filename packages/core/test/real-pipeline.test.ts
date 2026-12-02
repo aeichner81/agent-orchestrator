@@ -3,50 +3,16 @@
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
-  FakeRunner, replay, resumeRun, startRun, type FinalSummary, type Workspace, type WorkspaceDiff,
+  FakeRunner, replay, resumeRun, startRun, type FinalSummary, type Workspace,
 } from '../src/index.js';
 import { buildPrompt } from '../src/engine/prompt.js';
 import { harness, readEvents, scriptFor, testFails, changesRequested, type HarnessOptions } from './support/harness.js';
 import { task } from './support/graphs.js';
 import { ofType, startedAgents } from './support/timeline.js';
 import { removeTempDirs } from './support/tmp.js';
+import { DIFF, fakeWorkspace, passingChecks } from './support/workspace.js';
 
 afterAll(removeTempDirs);
-
-const DIFF: WorkspaceDiff = {
-  summary: '2 files changed, 9 insertions(+)',
-  stat: ' src/tip.js | 5 +++++\n test/tip.test.js | 4 ++++',
-  patch: 'diff --git a/src/tip.js b/src/tip.js\n+export const tip = 1;\n',
-};
-
-function fakeWorkspace(overrides: Partial<Workspace> = {}) {
-  const calls: string[] = [];
-  const commits: Array<{ message: string; marker: string }> = [];
-  const methods: Workspace = {
-    checkStartable: async () => {},
-    checkResumable: async (_dir, options) => {
-      calls.push(`builderStarted=${options.builderStarted}`);
-    },
-    hideRelayFolder: async () => {},
-    prepare: async () => {},
-    commitAll: async (_dir, message, marker) => {
-      commits.push({ message, marker });
-      return `${String(commits.length).padStart(7, '0')}abcdef`;
-    },
-    diffFor: async () => DIFF,
-    ...overrides,
-  };
-  const workspace = Object.fromEntries(
-    Object.entries(methods).map(([name, method]) => [
-      name,
-      (...args: unknown[]) => {
-        calls.push(name);
-        return (method as (...a: unknown[]) => unknown)(...args);
-      },
-    ]),
-  ) as unknown as Workspace;
-  return { workspace, calls, commits };
-}
 
 const two: HarnessOptions = {
   tasks: [task('T1'), task('T2', { dependsOn: ['T1'] })],
@@ -57,6 +23,7 @@ async function fullRun(options: HarnessOptions = two, workspaceOverrides: Partia
   const setup = await harness(options);
   const fake = fakeWorkspace(workspaceOverrides);
   setup.deps.workspace = fake.workspace;
+  setup.deps.checks = passingChecks();
   const start = () =>
     startRun({ specPath: setup.specPath, targetDir: setup.targetDir, cliVersion: '2.1.328' }, setup.deps);
   const result = await start();
@@ -69,34 +36,17 @@ describe('a real run with every task (D57)', () => {
     const { events, result } = await fullRun();
     expect(startedAgents(events)).toEqual([
       'analyst', 'planner',
-      'builder:T1', 'tester:T1', 'reviewer:T1',
-      'builder:T2', 'tester:T2', 'reviewer:T2',
+      'builder:T1', 'tester:T1', 'reviewer:T1', 'integrator:T1',
+      'builder:T2', 'tester:T2', 'reviewer:T2', 'integrator:T2',
     ]);
     expect(result.outcome).toBe('completed');
     expect(Object.values(result.state.tasks).map((t) => t.status)).toEqual(['done', 'done']);
     expect(ofType(events, 'verdict').map((e) => e.payload.verdict)).toEqual(['pass', 'approve', 'pass', 'approve']);
   });
 
-  it('runs one task at a time, because there are no worktrees yet', async () => {
-    const { result } = await fullRun({ ...two, config: { maxParallel: 4 } });
-    expect(result.state.config.maxParallel).toBe(1);
-  });
-
   it('asks the operator at both gates', async () => {
     const { operator } = await fullRun();
     expect(operator.log).toEqual(['askQuestion', 'reviewPlan', 'reviewFinal']);
-  });
-
-  it('skips the integrate stage and says so (D51)', async () => {
-    const { events, result } = await fullRun();
-    expect(startedAgents(events)).not.toContain('integrator:T1');
-    expect(ofType(events, 'merge')).toEqual([]);
-    const handoffs = ofType(events, 'handoff').filter((e) => e.payload.from === 'reviewer:T1');
-    expect(handoffs).toHaveLength(1);
-    expect(handoffs[0]!.payload.reason).toMatch(/integration is skipped/i);
-    expect(ofType(events, 'task_status').map((e) => e.payload.status)).not.toContain('integrating');
-    expect(events[0]).toMatchObject({ payload: { integrate: 'skip' } });
-    expect(result.state.integrate).toBe('skip');
   });
 
   it('still integrates in a run that has no workspace (the demo)', async () => {
@@ -120,7 +70,7 @@ describe('commits (D39, D54)', () => {
       expect(commit.message).toContain('Relay-Task: T1');
     }
     expect(commits[1]!.message).toMatch(/^T1: tests for /);
-    expect(workspaceCalls.filter((name) => name === 'prepare')).toHaveLength(3);
+    expect(workspaceCalls.filter((name) => name === 'openTask:T1')).toHaveLength(3);
     const reviewerStart = events.findIndex((e) => e.type === 'agent_started' && e.payload.role === 'reviewer');
     const tests = events.findIndex((e) => e.type === 'message' && /Committed 0000002/.test(e.payload.text));
     expect(tests).toBeGreaterThan(0);
@@ -195,7 +145,7 @@ describe('sending work back', () => {
       tasks: [task('T1')], overrides: { 'tester:T1:1': testFails('boom') },
     });
     expect(startedAgents(events)).toEqual([
-      'analyst', 'planner', 'builder:T1', 'tester:T1', 'builder:T1', 'tester:T1', 'reviewer:T1',
+      'analyst', 'planner', 'builder:T1', 'tester:T1', 'builder:T1', 'tester:T1', 'reviewer:T1', 'integrator:T1',
     ]);
     expect(commits.map((c) => c.marker)).toEqual([
       'Relay-Call: run-1 builder:T1:1', 'Relay-Call: run-1 tester:T1:1',
@@ -256,12 +206,10 @@ describe('Gate 2 (AC-20 as amended, AC-21, D50)', () => {
     expect((summary as FinalSummary | null)?.tasks[0]!.diff).toBeNull();
   });
 
-  it('never merges, and Relay has no way to ask for a merge or a push (AC-21)', async () => {
-    const { calls } = await seen();
-    const known = ['checkStartable', 'hideRelayFolder', 'prepare', 'commitAll', 'diffFor'];
-    expect(calls.every((name) => known.includes(name))).toBe(true);
-    expect('merge' in fakeWorkspace().workspace).toBe(false);
-    expect('push' in fakeWorkspace().workspace).toBe(false);
+  it('has no way to push, or to merge anything into another branch (AC-21, D50)', async () => {
+    const methods = Object.keys(fakeWorkspace().workspace);
+    expect(methods.filter((name) => /push|fetch|remote/i.test(name))).toEqual([]);
+    expect(methods.filter((name) => /merge/i.test(name))).toEqual(['startMerge', 'commitMerge', 'abortMerge']);
   });
 
   it('keeps the run completed whether the operator approves or rejects', async () => {
@@ -295,6 +243,7 @@ describe('resuming a full real run', () => {
     });
     const fake = fakeWorkspace();
     first.deps.workspace = fake.workspace;
+    first.deps.checks = passingChecks();
     const paused = await startRun({ specPath: first.specPath, targetDir: first.targetDir }, first.deps);
     expect(paused.outcome).toBe('paused');
     expect(paused.state.message).toMatch(/tester:T1 failed: the tester crashed/);
@@ -313,6 +262,7 @@ describe('resuming a full real run', () => {
     for (let cut = 1; cut < full.events.length; cut++) {
       const again = await harness(two);
       again.deps.workspace = fakeWorkspace().workspace;
+      again.deps.checks = passingChecks();
       const runDir = join(again.targetDir, '.relay', 'runs', 'run-1');
       const log = full.events.slice(0, cut).map((e) => `${JSON.stringify(e)}\n`).join('');
       await again.store.writeText(join(runDir, 'events.jsonl'), log);

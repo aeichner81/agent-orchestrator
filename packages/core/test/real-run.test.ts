@@ -8,37 +8,9 @@ import { harness, readEvents, type HarnessOptions } from './support/harness.js';
 import { task } from './support/graphs.js';
 import { ofType, startedAgents } from './support/timeline.js';
 import { put, removeTempDirs } from './support/tmp.js';
+import { fakeWorkspace } from './support/workspace.js';
 
 afterAll(removeTempDirs);
-
-function fakeWorkspace(overrides: Partial<Workspace> = {}) {
-  const calls: string[] = [];
-  const messages: Array<{ message: string; marker: string }> = [];
-  const methods: Workspace = {
-    checkStartable: async () => {},
-    checkResumable: async (_dir, options) => {
-      calls.push(`builderStarted=${options.builderStarted}`);
-    },
-    hideRelayFolder: async () => {},
-    prepare: async () => {},
-    commitAll: async (_dir, message, marker) => {
-      messages.push({ message, marker });
-      return 'abcdef1234567890';
-    },
-    diffFor: async () => ({ summary: '', stat: '', patch: '' }),
-    ...overrides,
-  };
-  const workspace = Object.fromEntries(
-    Object.entries(methods).map(([name, method]) => [
-      name,
-      (...args: unknown[]) => {
-        calls.push(name);
-        return (method as (...a: unknown[]) => unknown)(...args);
-      },
-    ]),
-  ) as unknown as Workspace;
-  return { workspace, calls, messages };
-}
 
 const three: HarnessOptions = {
   tasks: [task('T1'), task('T2', { dependsOn: ['T1'] }), task('T3')],
@@ -117,16 +89,17 @@ describe('a Phase 2 real run', () => {
 
   it('switches branch only when the Builder is about to start (AC-14)', async () => {
     const approved = await finished();
-    expect(approved.workspaceCalls).toEqual(['checkStartable', 'hideRelayFolder', 'prepare', 'commitAll']);
+    expect(approved.workspaceCalls).toEqual(['checkStartable', 'hideRelayFolder', 'prepare', 'openTask:T1', 'commitAll']);
     const rejected = await finished({ ...three, operator: { reviewPlan: async () => 'reject' } });
     expect(rejected.workspaceCalls).toEqual(['checkStartable', 'hideRelayFolder']);
   });
 
   it('commits the Builder\'s work before recording that it finished (D39)', async () => {
-    const { events, messages, runner } = await finished();
-    expect(messages).toEqual([{ message: expect.stringMatching(/^T1: /), marker: 'Relay-Call: run-1 builder:T1:1' }]);
-    expect(messages[0]!.message).toContain(messages[0]!.marker);
-    const note = events.findIndex((e) => e.type === 'message' && /Committed abcdef1/.test(e.payload.text));
+    const { events, commits, runner } = await finished();
+    expect(commits).toMatchObject([{ message: expect.stringMatching(/^T1: /), marker: 'Relay-Call: run-1 builder:T1:1' }]);
+    expect(commits[0]!.message).toContain(commits[0]!.marker);
+    expect(commits[0]!.branch).toBe('relay/task-T1');
+    const note = events.findIndex((e) => e.type === 'message' && /Committed 0000001/.test(e.payload.text));
     const done = events.findIndex((e) => e.type === 'agent_finished' && e.taskId === 'T1');
     expect(note).toBeGreaterThan(0);
     expect(note).toBeLessThan(done);
@@ -155,8 +128,10 @@ describe('a Phase 2 real run', () => {
     const copy = join(result.runDir, 'spec.md');
     expect(await store.readText(copy)).toBe(await store.readText(specPath));
     for (const call of runner.calls) {
-      expect(call.input.specPath).toBe(copy);
-      expect(call.prompt).toContain(copy);
+      // D66: an agent in a worktree reads the copy inside it.
+      const expected = call.taskId ? join(call.cwd, '.relay', 'spec.md') : copy;
+      expect(call.input.specPath).toBe(expected);
+      expect(call.prompt).toContain(expected);
       expect(call.protectedPaths).toEqual([specPath]);
       expect(call.runDir).toBe(result.runDir);
     }

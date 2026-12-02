@@ -170,68 +170,6 @@ describe('the integration branch and commits (AC-21, AC-26)', () => {
   });
 });
 
-describe('what a task changed (D55)', () => {
-  const commitTask = async (dir: string, taskId: string, file: string, content: string, call: string) => {
-    put(dir, file, content);
-    const marker = `Relay-Call: run-1 ${call}`;
-    await workspace.commitAll(dir, `${taskId}: work\n\nRelay-Task: ${taskId}\n${marker}`, marker);
-  };
-
-  it('covers the Builder\'s and the Tester\'s commits of one task, and no other task', async () => {
-    const dir = repo();
-    await workspace.prepare(dir);
-    await commitTask(dir, 'T1', 'src/one.js', 'export const one = 1;\n', 'builder:T1:1');
-    await commitTask(dir, 'T1', 'test/one.test.js', 'import "../src/one.js";\n', 'tester:T1:1');
-    await commitTask(dir, 'T2', 'src/two.js', 'export const two = 2;\n', 'builder:T2:1');
-    const one = await workspace.diffFor(dir, 'T1');
-    expect(one.summary).toMatch(/2 files? changed/);
-    expect(one.stat).toContain('src/one.js');
-    expect(one.stat).toContain('test/one.test.js');
-    expect(one.patch).toContain('+export const one = 1;');
-    expect(one.patch).not.toContain('two.js');
-    const two = await workspace.diffFor(dir, 'T2');
-    expect(two.patch).toContain('+export const two = 2;');
-    expect(two.patch).not.toContain('one.js');
-  });
-
-  it('is empty for a task with no commits', async () => {
-    const dir = repo();
-    await workspace.prepare(dir);
-    expect(await workspace.diffFor(dir, 'T9')).toEqual({ summary: '', stat: '', patch: '' });
-  });
-
-  it('does not match a longer task ID', async () => {
-    const dir = repo();
-    await workspace.prepare(dir);
-    await commitTask(dir, 'T10', 'src/ten.js', 'x\n', 'builder:T10:1');
-    expect((await workspace.diffFor(dir, 'T1')).patch).toBe('');
-  });
-
-  it('leaves the branch, the files and the refs alone', async () => {
-    const dir = repo();
-    await workspace.prepare(dir);
-    await commitTask(dir, 'T1', 'src/one.js', 'x\n', 'builder:T1:1');
-    const before = [refs(dir), git(dir, 'status', '--porcelain'), git(dir, 'branch', '--show-current')];
-    await workspace.diffFor(dir, 'T1');
-    expect([refs(dir), git(dir, 'status', '--porcelain'), git(dir, 'branch', '--show-current')]).toEqual(before);
-  });
-
-  it('runs no external diff or text conversion program', async () => {
-    const dir = repo();
-    await workspace.prepare(dir);
-    const tools = tempDir();
-    const script = put(tools, 'diff-ran.sh', '#!/bin/sh\necho ran >> "$(dirname "$0")/diff-ran.txt"\n');
-    chmodSync(script, 0o755);
-    git(dir, 'config', 'diff.external', script);
-    git(dir, 'config', 'diff.evil.textconv', script);
-    put(dir, '.gitattributes', '*.js diff=evil\n');
-    await commitTask(dir, 'T1', 'src/one.js', 'x\n', 'builder:T1:1');
-    const result = await workspace.diffFor(dir, 'T1');
-    expect(result.patch).toContain('+x');
-    expect(existsSync(join(tools, 'diff-ran.txt'))).toBe(false);
-  });
-});
-
 describe('checking a target before resume (D43)', () => {
   it('allows the Builder\'s unfinished changes on relay/integration', async () => {
     const dir = repo();

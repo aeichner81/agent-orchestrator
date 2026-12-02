@@ -16,6 +16,7 @@ export * from './report/report.js';
 export * from './guard/check.js';
 export * from './guard/hook.js';
 export * from './git/workspace.js';
+export * from './engine/commands.js';
 export * from './runners/claude/args.js';
 export * from './runners/claude/parse.js';
 export * from './runners/claude/process.js';

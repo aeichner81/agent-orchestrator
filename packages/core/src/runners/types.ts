@@ -49,6 +49,8 @@ export interface AgentInput {
   diff?: { summary: string; stat: string; patch: string; truncated: boolean };
   /** For the Tester: the one command it may run, and the files it may change (D54). */
   testing?: { command: string; paths: string[] };
+  /** Files that hold merge conflict markers, to be resolved (D64, D65). */
+  conflicts?: string[];
 }
 
 export interface AgentCall {
@@ -67,10 +69,14 @@ export interface AgentCall {
   runDir: string;
   /** Files no agent may change, on top of the guard's own list. */
   protectedPaths: string[];
+  /** The only files the Integrator may change: those in conflict (D65). Empty for every other role. */
+  editable: string[];
   commands: RelayConfig['commands'];
   /** The files a Tester may change (D53). */
   testPaths: RelayConfig['testPaths'];
   limits: RelayConfig['budget'];
+  /** Takes each line of the call's full transcript, as the runner got it (AC-29). */
+  transcript?: (line: string) => void;
 }
 
 /** A runner's output. The engine adds the timestamp, agent and task ID. */

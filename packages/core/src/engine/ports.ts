@@ -4,6 +4,7 @@ import type { Workspace } from '../git/workspace.js';
 import type { TaskGraph } from '../graph/schema.js';
 import type { Runner } from '../runners/types.js';
 import type { Store } from '../store.js';
+import type { ProjectChecks } from './commands.js';
 
 export interface PlanView {
   graph: TaskGraph;
@@ -86,6 +87,8 @@ export interface EngineDeps {
   store: Store;
   /** The target's Git. Real runs need it. */
   workspace?: Workspace;
+  /** Runs the project's build and test commands on a merge. Full real runs need it (D63). */
+  checks?: ProjectChecks;
   /** Aborted by Ctrl+C. The run stops where it is and can be resumed. */
   signal?: AbortSignal;
   /** Told about each event once it is written, to show progress. */

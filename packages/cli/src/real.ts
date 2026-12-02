@@ -1,11 +1,14 @@
 // What a real run is made of: the Claude runner and the target's own Git.
 import { join } from 'node:path';
-import { ClaudeCodeRunner, GitWorkspace, type Runner, type Workspace } from '@agent-relay/core';
+import {
+  ClaudeCodeRunner, GitWorkspace, NodeProjectChecks, type ProjectChecks, type Runner, type Workspace,
+} from '@agent-relay/core';
 import type { CliIo } from './prompts.js';
 
 export interface RealAgents {
   runner: Runner & { preflight(cwd: string): Promise<{ cliVersion: string }> };
   workspace: Workspace;
+  checks: ProjectChecks;
 }
 
 export function createRealAgents(io: CliIo): RealAgents {
@@ -13,6 +16,7 @@ export function createRealAgents(io: CliIo): RealAgents {
   return {
     runner: new ClaudeCodeRunner({ hookScript, ...(io.env ? { env: io.env } : {}) }),
     workspace: new GitWorkspace(),
+    checks: new NodeProjectChecks(io.env ? { env: io.env } : {}),
   };
 }
 
@@ -27,7 +31,8 @@ export function realRunNotes(env: Record<string, string | undefined>): string[] 
   return [
     'Agent Relay: real agents through headless Claude Code, on your own sign-in.',
     'The guard blocks dangerous commands, but it is not a sandbox: tests the Builder writes can',
-    'run any code. Use a throwaway target repo. Costs are estimates of equivalent API cost.',
+    'run any code. Relay also runs your build and test commands on each merge, outside the guard.',
+    'Use a throwaway target repo. Costs are estimates of equivalent API cost.',
     ...(removed.length > 0
       ? [`${removed.join(', ')} removed from the agents' environment, so nothing bills per token.`]
       : []),

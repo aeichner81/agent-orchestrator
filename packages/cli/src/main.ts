@@ -21,9 +21,9 @@ const USAGE = `Usage:
   --demo          Run with scripted agents. No API calls, and nothing to answer.
   --help          Show this help.
 
-A real run uses Claude Code on your own sign-in. Each task is built, tested and reviewed on the
-branch relay/integration. Relay never merges into your main branch and never pushes: at the end
-it shows the merge command. "relay ui" arrives in Phase 5.`;
+A real run uses Claude Code on your own sign-in. Each task is built, tested and reviewed in
+its own worktree, then merged into relay/integration. Relay never merges into your main branch
+and never pushes: at the end it shows the merge command. "relay ui" arrives in Phase 5.`;
 
 function isFolder(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -72,12 +72,13 @@ function demoDeps(io: CliIo): EngineDeps {
 /** Builds the real agents and checks everything that must be true before they are used. */
 async function realDeps(io: CliIo, targetDir: string) {
   for (const line of realRunNotes(io.env ?? process.env)) io.out(line);
-  const { runner, workspace } = (io.real ?? createRealAgents)(io);
+  const { runner, workspace, checks } = (io.real ?? createRealAgents)(io);
   const { cliVersion } = await runner.preflight(targetDir);
   const deps: EngineDeps = {
     ...baseDeps(io),
     runner,
     workspace,
+    checks,
     operator: createPromptOperator(io),
     onEvent: (event) => {
       const line = progressLine(event);

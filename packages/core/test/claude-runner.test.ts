@@ -48,6 +48,7 @@ function call(role: AgentRole = 'builder', extra: Partial<AgentCall> = {}): Agen
     runDir: join(dir, '.relay', 'runs', 'run 1'),
     protectedPaths: [join(dir, 'specs', '001.md')],
     testPaths: DEFAULT_CONFIG.testPaths,
+    editable: [],
     commands: DEFAULT_CONFIG.commands,
     limits: DEFAULT_CONFIG.budget,
     ...extra,

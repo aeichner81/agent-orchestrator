@@ -7,8 +7,10 @@
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "paths": {
-      "@agent-relay/core": ["./packages/core/src/index.ts"]
+      "@agent-relay/core": ["./packages/core/src/index.ts"],
+      "@agent-relay/core/browser": ["./packages/core/src/browser.ts"]
     }
   },
-  "include": ["test/**/*.ts", "packages/*/test/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"]
+  "include": ["test/**/*.ts", "packages/*/test/**/*.ts", "packages/*/src/**/*.ts", "vitest.config.ts"],
+  "exclude": ["packages/dashboard"]
 }

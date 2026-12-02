@@ -50,6 +50,8 @@ export interface Workspace {
    * run killed just after a commit can resume. Otherwise it returns null.
    */
   commitAll(dir: string, message: string, marker: string, branch?: string): Promise<string | null>;
+  /** The patch of one commit against its first parent, so a merge shows what it brought in (D68). */
+  diffOfCommit(dir: string, sha: string): Promise<string>;
   /** The task's branch against relay/integration, or its merge commit once merged. */
   diffFor(dir: string, taskId: string): Promise<WorkspaceDiff>;
   /** Merges the task into the main checkout without committing (D63). */
@@ -262,6 +264,10 @@ export class GitWorkspace implements Workspace {
     }
     await this.git(dir, 'commit', '--no-verify', '-m', message);
     return (await this.git(dir, 'rev-parse', 'HEAD')).trim();
+  }
+
+  async diffOfCommit(dir: string, sha: string): Promise<string> {
+    return this.git(dir, 'diff', ...PLAIN_DIFF, `${sha}^1`, sha);
   }
 
   async diffFor(dir: string, taskId: string): Promise<WorkspaceDiff> {

@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
@@ -9,21 +9,28 @@ import { demoSpecPath, loadDemo } from './demo.js';
 import { progressLine } from './progress.js';
 import { createPromptOperator, type CliIo } from './prompts.js';
 import { createRealAgents, realRunNotes } from './real.js';
+import { findRun, RUN_ID } from './ui/runs.js';
+import { serveUi } from './ui/serve.js';
 
 const USAGE = `Usage:
   relay run --spec <file> [--repo <folder>] [--first-task]
   relay run --demo [--repo <folder>] [--spec <file>]
   relay resume <run-id> [--repo <folder>]
+  relay ui [run-id] [--repo <folder>] [--port <n>] [--no-open]
 
   --spec <file>   The spec. In demo mode it defaults to the tip calculator sample.
   --repo <folder> The target Git repository. Defaults to the current folder.
   --first-task    A cheap trial: build one task, then stop before it is tested or reviewed.
   --demo          Run with scripted agents. No API calls, and nothing to answer.
+  --port <n>      The dashboard's port. Default 4317.
+  --no-open       Don't open the browser for the dashboard.
   --help          Show this help.
 
 A real run uses Claude Code on your own sign-in. Each task is built, tested and reviewed in
 its own worktree, then merged into relay/integration. Relay never merges into your main branch
-and never pushes: at the end it shows the merge command. "relay ui" arrives in Phase 5.`;
+and never pushes: at the end it shows the merge command.
+
+"relay ui" shows a run live in your browser. Without a run ID it follows the newest one.`;
 
 function isFolder(path: string): boolean {
   return statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -127,6 +134,27 @@ async function resume(io: CliIo, targetDir: string, runId: string): Promise<numb
   return drive(io, targetDir, () => resumeRun({ targetDir, runId }, deps));
 }
 
+interface UiArgs {
+  runId: string | undefined;
+  port: string | undefined;
+  open: boolean;
+}
+
+async function ui(io: CliIo, targetDir: string, args: UiArgs): Promise<number> {
+  const { runId } = args;
+  if (runId !== undefined && !RUN_ID.test(runId)) throw new Error(`That is not a run ID: ${runId}`);
+  if (runId !== undefined && !findRun(targetDir, runId)) throw new Error(`No run ${runId} in ${targetDir}`);
+  const port = args.port === undefined ? 4317 : Number(args.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`That is not a port: ${args.port}`);
+  const staticDir = join(io.relayRoot, 'packages', 'dashboard', 'dist');
+  if (!existsSync(join(staticDir, 'index.html'))) throw new Error('The dashboard is not built. Run: npm run build');
+  await (io.ui ?? serveUi)(
+    { repo: targetDir, ...(runId ? { runId } : {}), staticDir, port, open: args.open },
+    io,
+  );
+  return 0;
+}
+
 async function run(argv: string[], io: CliIo): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -137,6 +165,8 @@ async function run(argv: string[], io: CliIo): Promise<number> {
       spec: { type: 'string' },
       'first-task': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
+      port: { type: 'string' },
+      'no-open': { type: 'boolean' },
     },
   });
   const [command, ...rest] = positionals;
@@ -144,10 +174,20 @@ async function run(argv: string[], io: CliIo): Promise<number> {
     io.out(USAGE);
     return 0;
   }
-  if (command === 'ui') throw new Error('"relay ui" arrives in Phase 5.');
-  if (command !== 'run' && command !== 'resume') {
+  if (command !== 'run' && command !== 'resume' && command !== 'ui') {
     throw new Error(`Unknown command: ${command}\n\n${USAGE}`);
   }
+  if (command === 'ui') {
+    if (values.demo || values.spec || values['first-task']) {
+      throw new Error('"relay ui" takes a run ID, --repo, --port and --no-open.');
+    }
+    const [wanted, ...extra] = rest;
+    if (extra.length > 0) throw new Error(`Unexpected argument: ${extra[0]}`);
+    const repo = resolve(io.cwd, values.repo ?? '.');
+    if (!isFolder(repo)) throw new Error(`The target is not a folder: ${repo}`);
+    return ui(io, repo, { runId: wanted, port: values.port, open: !values['no-open'] });
+  }
+  if (values.port || values['no-open']) throw new Error('--port and --no-open are for "relay ui".');
   const runId = command === 'resume' ? rest.shift() : undefined;
   if (command === 'resume' && !runId) throw new Error(`"relay resume" needs a run ID.\n\n${USAGE}`);
   if (rest.length > 0) throw new Error(`Unexpected argument: ${rest[0]}\n\n${USAGE}`);

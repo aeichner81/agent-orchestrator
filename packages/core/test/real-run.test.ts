@@ -89,7 +89,7 @@ describe('a Phase 2 real run', () => {
 
   it('switches branch only when the Builder is about to start (AC-14)', async () => {
     const approved = await finished();
-    expect(approved.workspaceCalls).toEqual(['checkStartable', 'hideRelayFolder', 'prepare', 'openTask:T1', 'commitAll']);
+    expect(approved.workspaceCalls).toEqual(['checkStartable', 'hideRelayFolder', 'prepare', 'openTask:T1', 'commitAll', 'diffOfCommit']);
     const rejected = await finished({ ...three, operator: { reviewPlan: async () => 'reject' } });
     expect(rejected.workspaceCalls).toEqual(['checkStartable', 'hideRelayFolder']);
   });

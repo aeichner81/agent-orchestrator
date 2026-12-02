@@ -1,0 +1,52 @@
+{"ts":"2026-01-01T00:00:00.000Z","agent":"engine","taskId":null,"type":"run_started","payload":{"runId":"run-1","specPath":"D:\\work\\target\\SPEC.md","targetDir":"D:\\work\\target","demo":false,"scope":"all","cliVersion":null,"agentSpecPath":"D:\\work\\target\\.relay\\runs\\run-1\\spec.md","claudeMd":false,"integrate":"run","criteria":["AC-1","AC-2"],"config":{"runner":"claude-code","stageOrder":["build","test","review","integrate"],"gates":{"plan":true,"final":true},"maxParallel":2,"maxReviewRounds":2,"maxQuestions":5,"budget":{"maxUsdPerCall":3,"maxUsdPerRun":25,"maxTurnsPerCall":40},"commands":{"test":"npm test","lint":"npm run lint","build":"npm run build"},"testPaths":["test/**","tests/**","**/__tests__/**","**/*.test.*","**/*.spec.*"]}}}
+{"ts":"2026-01-01T00:00:01.000Z","agent":"analyst","taskId":null,"type":"agent_started","payload":{"callId":"analyst:1","role":"analyst","attempt":1,"model":"haiku","promptSummary":"analyst: the spec (attempt 1)"}}
+{"ts":"2026-01-01T00:00:03.000Z","agent":"analyst","taskId":null,"type":"cost_update","payload":{"callId":"analyst:1","role":"analyst","costUsd":0.5,"inputTokens":100,"outputTokens":10}}
+{"ts":"2026-01-01T00:00:04.000Z","agent":"analyst","taskId":null,"type":"agent_finished","payload":{"callId":"analyst:1","role":"analyst","result":{"kind":"questions","questions":[]}}}
+{"ts":"2026-01-01T00:00:05.000Z","agent":"engine","taskId":null,"type":"message","payload":{"callId":null,"kind":"answers_saved","text":"D:\\work\\target\\.relay\\answers.md","question":null}}
+{"ts":"2026-01-01T00:00:06.000Z","agent":"planner","taskId":null,"type":"agent_started","payload":{"callId":"planner:1","role":"planner","attempt":1,"model":"opus","promptSummary":"planner: the spec (attempt 1)"}}
+{"ts":"2026-01-01T00:00:08.000Z","agent":"planner","taskId":null,"type":"cost_update","payload":{"callId":"planner:1","role":"planner","costUsd":0.5,"inputTokens":100,"outputTokens":10}}
+{"ts":"2026-01-01T00:00:09.000Z","agent":"planner","taskId":null,"type":"agent_finished","payload":{"callId":"planner:1","role":"planner","result":{"kind":"plan","graph":{"tasks":[{"id":"T1","title":"Tip","description":"Add tip","dependsOn":[],"acceptanceCriteria":["AC-1","AC-2"],"size":"S","likelyFiles":[]}]},"planMarkdown":"# Plan\n"}}}
+{"ts":"2026-01-01T00:00:10.000Z","agent":"engine","taskId":null,"type":"plan_accepted","payload":{"graph":{"tasks":[{"id":"T1","title":"Tip","description":"Add tip","acceptanceCriteria":["AC-1","AC-2"],"dependsOn":[],"likelyFiles":[],"size":"S"}]},"planMarkdown":"# Plan\n","source":"planner"}}
+{"ts":"2026-01-01T00:00:11.000Z","agent":"operator","taskId":null,"type":"gate","payload":{"gate":"plan","decision":"approve","note":null,"needsHuman":[],"blocked":[]}}
+{"ts":"2026-01-01T00:00:12.000Z","agent":"engine","taskId":"T1","type":"task_status","payload":{"status":"building"}}
+{"ts":"2026-01-01T00:00:13.000Z","agent":"builder:T1","taskId":"T1","type":"agent_started","payload":{"callId":"builder:T1:1","role":"builder","attempt":1,"model":"sonnet","promptSummary":"builder: T1 \"Tip\" (attempt 1)"}}
+{"ts":"2026-01-01T00:00:15.000Z","agent":"builder:T1","taskId":"T1","type":"cost_update","payload":{"callId":"builder:T1:1","role":"builder","costUsd":0.5,"inputTokens":100,"outputTokens":10}}
+{"ts":"2026-01-01T00:00:16.000Z","agent":"builder:T1","taskId":"T1","type":"agent_finished","payload":{"callId":"builder:T1:1","role":"builder","result":{"kind":"build","summary":"built"}}}
+{"ts":"2026-01-01T00:00:17.000Z","agent":"engine","taskId":"T1","type":"handoff","payload":{"from":"builder:T1","to":"tester:T1","reason":"build finished","rejection":false,"details":[]}}
+{"ts":"2026-01-01T00:00:18.000Z","agent":"engine","taskId":"T1","type":"task_status","payload":{"status":"testing"}}
+{"ts":"2026-01-01T00:00:19.000Z","agent":"tester:T1","taskId":"T1","type":"agent_started","payload":{"callId":"tester:T1:1","role":"tester","attempt":1,"model":"haiku","promptSummary":"tester: T1 \"Tip\" (attempt 1)"}}
+{"ts":"2026-01-01T00:00:21.000Z","agent":"tester:T1","taskId":"T1","type":"cost_update","payload":{"callId":"tester:T1:1","role":"tester","costUsd":0.5,"inputTokens":100,"outputTokens":10}}
+{"ts":"2026-01-01T00:00:22.000Z","agent":"tester:T1","taskId":"T1","type":"agent_finished","payload":{"callId":"tester:T1:1","role":"tester","result":{"kind":"test","passed":true,"report":"all tests pass"}}}
+{"ts":"2026-01-01T00:00:23.000Z","agent":"tester:T1","taskId":"T1","type":"verdict","payload":{"callId":"tester:T1:1","role":"tester","verdict":"pass","details":["all tests pass"],"round":1}}
+{"ts":"2026-01-01T00:00:24.000Z","agent":"engine","taskId":"T1","type":"handoff","payload":{"from":"tester:T1","to":"reviewer:T1","reason":"test finished","rejection":false,"details":[]}}
+{"ts":"2026-01-01T00:00:25.000Z","agent":"engine","taskId":"T1","type":"task_status","payload":{"status":"in_review"}}
+{"ts":"2026-01-01T00:00:26.000Z","agent":"reviewer:T1","taskId":"T1","type":"agent_started","payload":{"callId":"reviewer:T1:1","role":"reviewer","attempt":1,"model":"sonnet","promptSummary":"reviewer: T1 \"Tip\" (attempt 1)"}}
+{"ts":"2026-01-01T00:00:28.000Z","agent":"reviewer:T1","taskId":"T1","type":"cost_update","payload":{"callId":"reviewer:T1:1","role":"reviewer","costUsd":0.5,"inputTokens":100,"outputTokens":10}}
+{"ts":"2026-01-01T00:00:29.000Z","agent":"reviewer:T1","taskId":"T1","type":"agent_finished","payload":{"callId":"reviewer:T1:1","role":"reviewer","result":{"kind":"review","approved":false,"points":["Round to cents"]}}}
+{"ts":"2026-01-01T00:00:30.000Z","agent":"reviewer:T1","taskId":"T1","type":"verdict","payload":{"callId":"reviewer:T1:1","role":"reviewer","verdict":"request_changes","details":["Round to cents"],"round":1}}
+{"ts":"2026-01-01T00:00:31.000Z","agent":"engine","taskId":"T1","type":"handoff","payload":{"from":"reviewer:T1","to":"builder:T1","reason":"changes requested","rejection":true,"details":["Round to cents"]}}
+{"ts":"2026-01-01T00:00:32.000Z","agent":"engine","taskId":"T1","type":"task_status","payload":{"status":"building"}}
+{"ts":"2026-01-01T00:00:33.000Z","agent":"builder:T1","taskId":"T1","type":"agent_started","payload":{"callId":"builder:T1:2","role":"builder","attempt":2,"model":"sonnet","promptSummary":"builder: T1 \"Tip\" (attempt 2, with feedback)"}}
+{"ts":"2026-01-01T00:00:35.000Z","agent":"builder:T1","taskId":"T1","type":"cost_update","payload":{"callId":"builder:T1:2","role":"builder","costUsd":0.5,"inputTokens":100,"outputTokens":10}}
+{"ts":"2026-01-01T00:00:36.000Z","agent":"builder:T1","taskId":"T1","type":"agent_finished","payload":{"callId":"builder:T1:2","role":"builder","result":{"kind":"build","summary":"rounded"}}}
+{"ts":"2026-01-01T00:00:37.000Z","agent":"engine","taskId":"T1","type":"handoff","payload":{"from":"builder:T1","to":"tester:T1","reason":"build finished","rejection":false,"details":[]}}
+{"ts":"2026-01-01T00:00:38.000Z","agent":"engine","taskId":"T1","type":"task_status","payload":{"status":"testing"}}
+{"ts":"2026-01-01T00:00:39.000Z","agent":"tester:T1","taskId":"T1","type":"agent_started","payload":{"callId":"tester:T1:2","role":"tester","attempt":2,"model":"haiku","promptSummary":"tester: T1 \"Tip\" (attempt 2)"}}
+{"ts":"2026-01-01T00:00:41.000Z","agent":"tester:T1","taskId":"T1","type":"cost_update","payload":{"callId":"tester:T1:2","role":"tester","costUsd":0.5,"inputTokens":100,"outputTokens":10}}
+{"ts":"2026-01-01T00:00:42.000Z","agent":"tester:T1","taskId":"T1","type":"agent_finished","payload":{"callId":"tester:T1:2","role":"tester","result":{"kind":"test","passed":true,"report":"all tests pass"}}}
+{"ts":"2026-01-01T00:00:43.000Z","agent":"tester:T1","taskId":"T1","type":"verdict","payload":{"callId":"tester:T1:2","role":"tester","verdict":"pass","details":["all tests pass"],"round":2}}
+{"ts":"2026-01-01T00:00:44.000Z","agent":"engine","taskId":"T1","type":"handoff","payload":{"from":"tester:T1","to":"reviewer:T1","reason":"test finished","rejection":false,"details":[]}}
+{"ts":"2026-01-01T00:00:45.000Z","agent":"engine","taskId":"T1","type":"task_status","payload":{"status":"in_review"}}
+{"ts":"2026-01-01T00:00:46.000Z","agent":"reviewer:T1","taskId":"T1","type":"agent_started","payload":{"callId":"reviewer:T1:2","role":"reviewer","attempt":2,"model":"sonnet","promptSummary":"reviewer: T1 \"Tip\" (attempt 2)"}}
+{"ts":"2026-01-01T00:00:48.000Z","agent":"reviewer:T1","taskId":"T1","type":"cost_update","payload":{"callId":"reviewer:T1:2","role":"reviewer","costUsd":0.5,"inputTokens":100,"outputTokens":10}}
+{"ts":"2026-01-01T00:00:49.000Z","agent":"reviewer:T1","taskId":"T1","type":"agent_finished","payload":{"callId":"reviewer:T1:2","role":"reviewer","result":{"kind":"review","approved":true,"points":[]}}}
+{"ts":"2026-01-01T00:00:50.000Z","agent":"reviewer:T1","taskId":"T1","type":"verdict","payload":{"callId":"reviewer:T1:2","role":"reviewer","verdict":"approve","details":[],"round":2}}
+{"ts":"2026-01-01T00:00:51.000Z","agent":"engine","taskId":"T1","type":"handoff","payload":{"from":"reviewer:T1","to":"integrator:T1","reason":"review finished","rejection":false,"details":[]}}
+{"ts":"2026-01-01T00:00:52.000Z","agent":"engine","taskId":"T1","type":"task_status","payload":{"status":"integrating"}}
+{"ts":"2026-01-01T00:00:53.000Z","agent":"integrator:T1","taskId":"T1","type":"agent_started","payload":{"callId":"integrator:T1:1","role":"integrator","attempt":1,"model":"sonnet","promptSummary":"integrator: T1 \"Tip\" (attempt 1)"}}
+{"ts":"2026-01-01T00:00:55.000Z","agent":"integrator:T1","taskId":"T1","type":"cost_update","payload":{"callId":"integrator:T1:1","role":"integrator","costUsd":0.5,"inputTokens":100,"outputTokens":10}}
+{"ts":"2026-01-01T00:00:56.000Z","agent":"integrator:T1","taskId":"T1","type":"agent_finished","payload":{"callId":"integrator:T1:1","role":"integrator","result":{"kind":"integrate","merged":true,"output":"suite passes"}}}
+{"ts":"2026-01-01T00:00:57.000Z","agent":"integrator:T1","taskId":"T1","type":"merge","payload":{"callId":"integrator:T1:1","branch":"relay/task-T1","into":"relay/integration"}}
+{"ts":"2026-01-01T00:00:58.000Z","agent":"engine","taskId":"T1","type":"task_status","payload":{"status":"done"}}
+{"ts":"2026-01-01T00:00:59.000Z","agent":"operator","taskId":null,"type":"gate","payload":{"gate":"final","decision":"approve","note":null,"needsHuman":[],"blocked":[]}}
+{"ts":"2026-01-01T00:01:00.000Z","agent":"engine","taskId":null,"type":"run_finished","payload":{"outcome":"completed","message":null}}

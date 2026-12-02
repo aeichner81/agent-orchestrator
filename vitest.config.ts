@@ -2,8 +2,11 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // For the dashboard's .tsx tests.
+  esbuild: { jsx: 'automatic' },
   resolve: {
     alias: {
+      '@agent-relay/core/browser': fileURLToPath(new URL('./packages/core/src/browser.ts', import.meta.url)),
       '@agent-relay/core': fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url)),
     },
   },
@@ -13,7 +16,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'unit',
-          include: ['test/*.test.ts', 'packages/*/test/**/*.test.ts'],
+          include: ['test/*.test.ts', 'packages/*/test/**/*.test.ts', 'packages/dashboard/test/**/*.test.tsx'],
           setupFiles: ['./test/setup.ts'],
         },
       },

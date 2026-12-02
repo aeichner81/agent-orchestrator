@@ -2,27 +2,11 @@ import { join } from 'node:path';
 import type { Store } from '../store.js';
 import { reduce, replay, type RunState } from './reducer.js';
 import { RelayEventSchema, type RelayEvent } from './types.js';
+import { EVENTS_FILE, parseEventLog } from './parse.js';
 
-export const EVENTS_FILE = 'events.jsonl';
+export { EVENTS_FILE, parseEventLog };
+
 export const STATE_FILE = 'run.json';
-
-/**
- * An event is committed once its newline is written. Anything after the last newline is a
- * half-written line from an interrupted run and is ignored. Any other bad line is an error.
- */
-export function parseEventLog(text: string): { events: RelayEvent[]; committed: string } {
-  const committed = text.slice(0, text.lastIndexOf('\n') + 1);
-  const lines = committed.split('\n').slice(0, -1);
-  const events = lines.map((line, index) => {
-    try {
-      return RelayEventSchema.parse(JSON.parse(line));
-    } catch (error) {
-      const message = `Corrupt event log at line ${index + 1}: ${(error as Error).message}`;
-      throw new Error(message, { cause: error });
-    }
-  });
-  return { events, committed };
-}
 
 /** The append-only events.jsonl of one run, plus run.json, which is always derived from it. */
 export class RunLog {

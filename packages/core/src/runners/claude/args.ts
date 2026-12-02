@@ -15,6 +15,8 @@ const ROLE_TOOLS: Partial<Record<AgentRole, string[]>> = {
   tester: [...READING, 'Edit', 'Write', 'Bash'],
   // D55: read-only. Relay puts the diff in its prompt, so it needs no shell.
   reviewer: READING,
+  // D65: called only for a conflict. Relay does the merging and runs the checks.
+  integrator: [...READING, 'Edit'],
 };
 
 const DENIED = ['Bash(git push)', 'Bash(git push *)', 'Read(./.env*)', 'Read(./**/.env*)'];
@@ -27,6 +29,7 @@ function resultSchema(role: AgentRole): object {
   if (role === 'analyst') return object({ questions: { type: 'array', items: text } });
   if (role === 'builder') return object({ summary: text });
   if (role === 'tester') return object({ passed: { type: 'boolean' }, report: text });
+  if (role === 'integrator') return object({ merged: { type: 'boolean' }, output: text });
   if (role === 'reviewer') return object({ approved: { type: 'boolean' }, points: { type: 'array', items: text } });
   if (role === 'planner') {
     const graph: Record<string, unknown> = { ...z.toJSONSchema(TaskGraphSchema) };
@@ -48,6 +51,8 @@ function allowRules(call: AgentCall, tools: string[]): string[] {
   if (tools.includes('Edit') || tools.includes('Write')) {
     if (call.role === 'tester') {
       for (const glob of call.testPaths) rules.push(`Edit(./${glob.replace(/^\.\//, '')})`);
+    } else if (call.role === 'integrator') {
+      for (const file of call.editable) rules.push(`Edit(./${file})`);
     } else rules.push('Edit(./**)');
   }
   if (tools.includes('Bash')) {
@@ -64,6 +69,7 @@ export function guardSettings(call: AgentCall, hookScript: string): string {
   const config = encodeGuardConfig({
     role: call.role, root: call.cwd, protectedPaths: call.protectedPaths,
     testPaths: call.testPaths, testCommand: call.commands.test,
+    ...(call.editable.length > 0 ? { editable: call.editable } : {}),
   });
   const hook = {
     type: 'command',

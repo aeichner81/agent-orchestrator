@@ -1,5 +1,6 @@
 # Spec 001: Agent Relay (multi-agent orchestrator)
 Status: Approved (owner, 2026-11-23)
+Revision 5 (2026-12-02): records the owner's answers Q21-Q24 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 4 (2026-12-01): records the owner's answers Q17-Q20 in section 8. AC-20 is amended: Gate 2 shows the merge command and Relay never merges. The other AC wording is unchanged.
 Revision 3 (2026-11-29, rebuilt 2026-12-01): records the owner's answers Q11-Q16 and the Phase 2 readings in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 2 (2026-11-28): records the owner's answers Q7-Q10 in section 8. The wording of the ACs and NFRs is unchanged.
@@ -173,3 +174,10 @@ AC-1 to AC-9 are the acceptance criteria from `SPEC.md`, in their original order
 - Q19. **AgentSdkRunner.** Built in its own later phase, together with the SDK half of AC-33. (D52)
 - Q20. **Tester's test files.** Set by `testPaths` in the config, with defaults. (D53)
 - Readings confirmed by approving the Phase 3 plan: the Tester's rules (D54), the Reviewer's rules (D55), the budget prompt (D56), and the full run as the default (D57).
+
+**Resolved (operator, 2026-12-02, during Phase 4 planning; see `docs/DECISIONS.md` D58-D67)**
+- Q21. **Who "the Integrator" is in AC-19.** Relay's own integrate step merges and runs the checks. The Integrator agent is added only when the merge conflicts. (D58)
+- Q22. **Where worktrees live.** In the target, under `.relay/worktrees/<task-id>`. (D59)
+- Q23. **Parallel real runs.** They follow `maxParallel`. (D60)
+- Q24. **Phase size.** One phase. (D61)
+- Readings confirmed by approving the Phase 4 plan: branches and worktrees (D62), merging (D63), failed integration (D64), conflicts (D65), agent context (D66), transcripts and resume (D67).

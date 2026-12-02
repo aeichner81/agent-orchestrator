@@ -14,6 +14,8 @@ export function progressLine(event: RelayEvent): string | null {
     case 'error':
       // A rejected plan is shown with its errors elsewhere.
       return event.payload.kind === 'plan_invalid' ? null : `  ${event.payload.message}`;
+    case 'merge':
+      return `  Merged ${event.payload.branch} into ${event.payload.into}`;
     default:
       return null;
   }

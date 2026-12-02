@@ -67,7 +67,7 @@ function summary(state: RunState, events: RelayEvent[]): string {
     `- Duration: ${duration(state.startedAt, state.updatedAt)}`,
     `- Estimated cost: ${money(state.cost.totalUsd)}`,
     // D50: the work is on relay/integration and the operator decides about the merge.
-    ...(state.integrate === 'skip' ? [`- Merge: \`git merge ${INTEGRATION_BRANCH}\` (Relay never merges or pushes)`] : []),
+    ...(state.integrate !== 'run' ? [`- Merge: \`git merge ${INTEGRATION_BRANCH}\` (Relay never merges or pushes)`] : []),
   ].join('\n');
 }
 

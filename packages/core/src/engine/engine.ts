@@ -6,7 +6,7 @@ import { loadAgents, type AgentDefinition } from '../config/agents.js';
 import { loadConfig } from '../config/config.js';
 import { EVENTS_FILE, parseEventLog, RunLog } from '../events/log.js';
 import { agentId, attemptKey, replay, type RunState } from '../events/reducer.js';
-import type { Workspace } from '../git/workspace.js';
+import { taskBranch, worktreePath, type Workspace } from '../git/workspace.js';
 import type { RelayEvent } from '../events/types.js';
 import { extractAcceptanceCriteria } from '../graph/specCriteria.js';
 import { validateTaskGraph } from '../graph/validate.js';
@@ -52,6 +52,8 @@ class Execution {
   private failure: { error: unknown } | null = null;
   /** Set when the run ends, so that late results are ignored. */
   private closed = false;
+  /** Git changes shared files, so Relay's own Git steps take turns. */
+  private gitQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly log: RunLog,
@@ -186,7 +188,19 @@ class Execution {
     });
   }
 
-  private async buildCall(role: AgentRole, taskId: string | null): Promise<AgentCall> {
+  private locked<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.gitQueue.then(work, work);
+    this.gitQueue = next.catch(() => {});
+    return next;
+  }
+
+  /** The task's own folder, for the roles that work in one in a real run (AC-16). */
+  private treeFor(role: AgentRole, taskId: string | null): string | null {
+    const inTree = role === 'builder' || role === 'tester' || role === 'reviewer';
+    return this.deps.workspace && inTree && taskId ? worktreePath(this.state.targetDir, taskId) : null;
+  }
+
+  private buildCall(role: AgentRole, taskId: string | null): AgentCall {
     const state = this.state;
     const base = this.agents[role] as AgentDefinition;
     // D56: a cap the operator raised replaces the agent file's own limit.
@@ -198,18 +212,18 @@ class Execution {
     };
     const task = state.planning.graph?.tasks.find((t) => t.id === taskId) ?? null;
     const attempt = (state.attempts[attemptKey(role, taskId)] ?? 0) + 1;
+    const tree = this.treeFor(role, taskId);
+    const home = tree ?? state.targetDir;
     const input: AgentInput = {
-      specPath: state.agentSpecPath,
-      ...(state.claudeMd ? { projectRules: join(state.targetDir, 'CLAUDE.md') } : {}),
+      // D66: agents can't read outside their folder, so a worktree gets its own copy.
+      specPath: tree ? join(tree, '.relay', 'spec.md') : state.agentSpecPath,
+      ...(state.claudeMd ? { projectRules: join(home, 'CLAUDE.md') } : {}),
       task,
       answers: state.analysis.answers,
       feedback: role === 'builder' && taskId ? (state.tasks[taskId]?.feedback ?? []) : [],
       planErrors: role === 'planner' ? state.planning.errors : [],
       ...(role === 'tester'
         ? { testing: { command: state.config.commands.test, paths: state.config.testPaths } }
-        : {}),
-      ...(role === 'reviewer' && taskId && this.deps.workspace
-        ? { diff: await this.diffFor(this.deps.workspace, taskId) }
         : {}),
     };
     return {
@@ -221,9 +235,10 @@ class Execution {
       definition,
       input,
       prompt: buildPrompt(input),
-      cwd: state.targetDir,
+      cwd: home,
       runDir: this.log.runDir,
       protectedPaths: [state.specPath],
+      editable: [],
       commands: state.config.commands,
       testPaths: state.config.testPaths,
       limits: state.config.budget,
@@ -238,82 +253,208 @@ class Execution {
   }
 
   private async startCall(role: AgentRole, taskId: string | null): Promise<void> {
-    const call = await this.buildCall(role, taskId);
+    const call = this.buildCall(role, taskId);
+    // In a real run Relay integrates by itself, and only a conflict needs a model (D58).
+    const byRelay = role === 'integrator' && this.deps.workspace !== undefined;
     await this.emit({
       type: 'agent_started', agent: call.agentId, taskId,
       payload: {
-        callId: call.callId, role, attempt: call.attempt, model: call.definition.model,
+        callId: call.callId, role, attempt: call.attempt, model: byRelay ? 'relay' : call.definition.model,
         promptSummary: summarisePrompt(role, call.input, call.attempt),
       },
     });
-    const work: Promise<void> = this.track(this.consume(call), () => this.calls.delete(work));
+    const run = byRelay ? this.integrate(call) : this.consume(call);
+    const work: Promise<void> = this.track(run, () => this.calls.delete(work));
     this.calls.add(work);
+  }
+
+  /** AC-29: one file for each agent and attempt. A call run again is added to it. */
+  private async collect(call: AgentCall): Promise<AgentResult | null> {
+    const { store } = this.deps;
+    const name = `${call.role}${call.taskId ? `-${call.taskId}` : ''}-${call.attempt}.jsonl`;
+    const path = join(this.log.runDir, 'transcripts', name);
+    let writing = Promise.resolve();
+    const save = (line: string) => {
+      writing = writing.then(() => store.appendText(path, `${line}\n`));
+      // Reported when the call ends, so it is not left unhandled until then.
+      writing.catch(() => {});
+    };
+    const startedAt = (this.deps.clock?.() ?? new Date()).toISOString();
+    // The stream has no copy of what the agent was asked, so the first line holds it.
+    const header = { type: 'relay_call', callId: call.callId, startedAt, model: call.definition.model, prompt: call.prompt };
+    save(JSON.stringify(header));
+    try {
+      return await this.record({ ...call, transcript: save });
+    } finally {
+      await writing;
+    }
+  }
+
+  /** Runs one agent, records what it does, and returns its result. */
+  private async record(call: AgentCall): Promise<AgentResult | null> {
+    const { callId, role, taskId } = call;
+    const agent = call.agentId;
+    const signal = this.abort.signal;
+    let result: AgentResult | null = null;
+    for await (const event of this.deps.runner.run(call, signal)) {
+      if (signal.aborted) return null;
+      if (event.type === 'result') {
+        result = AgentResultSchema.parse(event.result);
+        break;
+      }
+      if (event.type === 'tool_used') {
+        await this.emit({
+          type: 'tool_used', agent, taskId,
+          payload: { callId, tool: event.tool, summary: event.summary },
+        });
+      } else if (event.type === 'tool_blocked') {
+        // AC-5, AC-22: every block is logged, and the run carries on.
+        await this.emit({
+          type: 'error', agent, taskId,
+          payload: {
+            kind: 'tool_blocked', message: `Blocked ${event.tool}: ${event.reason}`,
+            errors: event.summary ? [event.summary] : [], source: null,
+          },
+        });
+      } else if (event.type === 'message') {
+        await this.emit({
+          type: 'message', agent, taskId,
+          payload: { callId, kind: 'text', text: event.text, question: null },
+        });
+      } else {
+        const { costUsd, inputTokens, outputTokens } = event;
+        await this.emit({
+          type: 'cost_update', agent, taskId,
+          payload: { callId, role, costUsd, inputTokens, outputTokens },
+        });
+      }
+    }
+    if (!signal.aborted && result?.kind !== RESULT_KIND[role]) {
+      throw new Error(`expected a ${RESULT_KIND[role]} result, got ${result?.kind ?? 'none'}`);
+    }
+    return result;
+  }
+
+  /** Opens the task's worktree and gives the agent what it can only read from inside it. */
+  private async enterTree(workspace: Workspace, call: AgentCall): Promise<void> {
+    const { targetDir, runId, agentSpecPath, claudeMd, tasks } = this.state;
+    const taskId = call.taskId!;
+    await this.locked(async () => {
+      await workspace.prepare(targetDir);
+      await workspace.openTask(targetDir, taskId, runId);
+    });
+    const { store } = this.deps;
+    await store.writeText(call.input.specPath, (await store.readText(agentSpecPath)) ?? '');
+    const rules = call.input.projectRules;
+    if (claudeMd && rules && (await store.readText(rules)) === null) {
+      await store.writeText(rules, (await store.readText(join(targetDir, 'CLAUDE.md'))) ?? '');
+    }
+    // D64: after a failed integration the Builder works against the current code.
+    if (call.role === 'builder' && tasks[taskId]?.history.some((r) => r.by === 'integrator')) {
+      const { conflicts } = await this.locked(() => workspace.updateTask(targetDir, taskId));
+      if (conflicts.length > 0) call.input.conflicts = conflicts;
+    }
+    if (call.role === 'reviewer') call.input.diff = await this.diffFor(workspace, taskId);
+    call.prompt = buildPrompt(call.input);
   }
 
   private async consume(call: AgentCall): Promise<void> {
     const { callId, role, taskId } = call;
     const agent = call.agentId;
     const signal = this.abort.signal;
-    // Only a real run has a workspace. It is prepared for every role that touches the repo, and
-    // what the Builder and the Tester write is committed.
-    const touchesRepo = role === 'builder' || role === 'tester' || role === 'reviewer';
-    const workspace = touchesRepo ? this.deps.workspace : undefined;
-    const commits = role === 'builder' || role === 'tester';
+    // Only a real run has a workspace and task folders.
+    const workspace = this.treeFor(role, taskId) ? this.deps.workspace : undefined;
     try {
-      if (workspace) await workspace.prepare(this.state.targetDir);
-      let result: AgentResult | null = null;
-      for await (const event of this.deps.runner.run(call, signal)) {
-        if (signal.aborted) return;
-        if (event.type === 'result') {
-          result = AgentResultSchema.parse(event.result);
-          break;
-        }
-        if (event.type === 'tool_used') {
-          await this.emit({
-            type: 'tool_used', agent, taskId,
-            payload: { callId, tool: event.tool, summary: event.summary },
-          });
-        } else if (event.type === 'tool_blocked') {
-          // AC-5, AC-22: every block is logged, and the run carries on.
-          await this.emit({
-            type: 'error', agent, taskId,
-            payload: {
-              kind: 'tool_blocked', message: `Blocked ${event.tool}: ${event.reason}`,
-              errors: event.summary ? [event.summary] : [], source: null,
-            },
-          });
-        } else if (event.type === 'message') {
-          await this.emit({
-            type: 'message', agent, taskId,
-            payload: { callId, kind: 'text', text: event.text, question: null },
-          });
-        } else {
-          const { costUsd, inputTokens, outputTokens } = event;
-          await this.emit({
-            type: 'cost_update', agent, taskId,
-            payload: { callId, role, costUsd, inputTokens, outputTokens },
-          });
-        }
-      }
-      if (signal.aborted) return;
-      if (result?.kind !== RESULT_KIND[role]) {
-        throw new Error(`expected a ${RESULT_KIND[role]} result, got ${result?.kind ?? 'none'}`);
-      }
+      if (workspace) await this.enterTree(workspace, call);
+      let result = await this.collect(call);
+      if (signal.aborted || !result) return;
       if (result.kind === 'questions') result = await this.limitQuestions(call, result);
-      if (workspace && commits) await this.commit(workspace, call);
+      if (workspace && (role === 'builder' || role === 'tester')) await this.commit(workspace, call);
       await this.emit({ type: 'agent_finished', agent, taskId, payload: { callId, role, result } });
     } catch (error) {
       throw new AgentFailure(agent, taskId, error);
     }
   }
 
+  /**
+   * D63: merge without committing, check the result, then commit or abandon. A merge is never
+   * left half done, whatever goes wrong (AC-24).
+   */
+  private async integrate(call: AgentCall): Promise<void> {
+    const { callId, role } = call;
+    const taskId = call.taskId!;
+    const agent = call.agentId;
+    const signal = this.abort.signal;
+    const workspace = this.deps.workspace!;
+    const { targetDir, runId, config } = this.state;
+    let open = false;
+    try {
+      await this.locked(() => workspace.prepare(targetDir));
+      const start = await this.locked(() => workspace.startMerge(targetDir, taskId, runId));
+      let failure: string | null = null;
+      let done = 'already merged';
+      if (start.status !== 'already') {
+        open = true;
+        const conflicts = start.status === 'conflict' ? start.files : [];
+        if (conflicts.length > 0) failure = await this.resolveConflicts(workspace, call, conflicts);
+        if (signal.aborted) return;
+        if (failure === null) {
+          const check = await this.deps.checks!.run(targetDir, config.commands, signal);
+          if (signal.aborted) return;
+          if (!check.ok) failure = `The checks failed on the merged code:\n${check.output}`;
+          else done = check.output;
+        }
+        if (failure === null) {
+          const title = call.input.task?.title ?? 'task';
+          const message = `Merge ${taskId}: ${title}\n\nRelay-Task: ${taskId}\nRelay-Merge: ${runId} ${taskId}`;
+          await this.locked(() => workspace.commitMerge(targetDir, message, conflicts));
+        } else {
+          await this.locked(() => workspace.abortMerge(targetDir));
+        }
+        open = false;
+      }
+      if (failure === null) await this.locked(() => workspace.closeTask(targetDir, taskId));
+      const result: AgentResult = { kind: 'integrate', merged: failure === null, output: failure ?? done };
+      await this.emit({ type: 'agent_finished', agent, taskId, payload: { callId, role, result } });
+    } catch (error) {
+      throw new AgentFailure(agent, taskId, error);
+    } finally {
+      // The first problem is the one worth reporting, so a failed clean-up is left for resume.
+      if (open) await this.locked(() => workspace.abortMerge(targetDir)).catch(() => {});
+    }
+  }
+
+  /** D65: returns null once the conflicts are resolved, or why they are not. */
+  private async resolveConflicts(workspace: Workspace, call: AgentCall, files: string[]): Promise<string | null> {
+    const list = files.join(', ');
+    await this.emit({
+      type: 'message', agent: 'engine', taskId: call.taskId,
+      payload: {
+        callId: call.callId, kind: 'note', question: null,
+        text: `Merging ${call.taskId} hit a conflict in ${list}. Calling the Integrator agent.`,
+      },
+    });
+    const input: AgentInput = { ...call.input, conflicts: files };
+    const result = await this.collect({ ...call, input, prompt: buildPrompt(input), editable: files });
+    if (!result || result.kind !== 'integrate') return `The conflict in ${list} was not resolved`;
+    if (!result.merged) return `The Integrator could not resolve the conflict in ${list}: ${result.output}`;
+    const left = await workspace.conflictsLeft(this.state.targetDir, files);
+    return left.length > 0 ? `Conflict markers are still in ${left.join(', ')}` : null;
+  }
+
   /** D39: committed before agent_finished, so a finished build always has its commit. */
   private async commit(workspace: Workspace, call: AgentCall): Promise<void> {
+    const conflicts = call.input.conflicts ?? [];
+    if (conflicts.length > 0) {
+      const left = await workspace.conflictsLeft(call.cwd, conflicts);
+      if (left.length > 0) throw new Error(`The Builder left conflict markers in ${left.join(', ')}`);
+    }
     const marker = `Relay-Call: ${this.state.runId} ${call.callId}`;
     const title = call.input.task?.title ?? 'build';
     const subject = call.role === 'tester' ? `${call.taskId}: tests for ${title}` : `${call.taskId}: ${title}`;
     const message = `${subject}\n\nRelay-Task: ${call.taskId}\n${marker}`;
-    const sha = await workspace.commitAll(call.cwd, message, marker);
+    const branch = taskBranch(call.taskId!);
+    const sha = await this.locked(() => workspace.commitAll(call.cwd, message, marker, branch));
     // A Tester may find the tests it needs already exist. A Builder that changes nothing has failed (D39).
     if (!sha && call.role === 'tester') return;
     if (!sha) throw new Error('The Builder changed nothing, so there is nothing to commit');
@@ -321,7 +462,7 @@ class Execution {
       type: 'message', agent: 'engine', taskId: call.taskId,
       payload: {
         callId: call.callId, kind: 'note', question: null,
-        text: `Committed ${sha.slice(0, 7)} on relay/integration`,
+        text: `Committed ${sha.slice(0, 7)} on ${branch}`,
       },
     });
   }
@@ -612,9 +753,11 @@ export async function startRun(options: StartOptions, deps: EngineDeps): Promise
   const loaded = loadConfig({ relayRoot: deps.relayRoot, targetDir });
   // A real run has a workspace. It builds one task at a time until worktrees exist (D57).
   const real = scope === 'first_task' || deps.workspace !== undefined;
-  const config = real ? { ...loaded, maxParallel: 1 } : loaded;
+  // Only the one-task trial is held to one at a time (D60).
+  const config = scope === 'first_task' ? { ...loaded, maxParallel: 1 } : loaded;
   const agents = loadRequiredAgents(deps.relayRoot, targetDir);
   const workspace = real ? workspaceFor(deps) : null;
+  if (real && scope === 'all' && !deps.checks) throw new Error('A full real run needs the checks that run on each merge');
   await workspace?.checkStartable(targetDir);
 
   const now = deps.clock?.() ?? new Date();
@@ -635,7 +778,7 @@ export async function startRun(options: StartOptions, deps: EngineDeps): Promise
     ts: now.toISOString(), agent: 'engine', taskId: null, type: 'run_started',
     payload: {
       runId, specPath, targetDir, demo: options.demo ?? false, scope,
-      cliVersion: options.cliVersion ?? null, agentSpecPath, claudeMd, integrate: real ? 'skip' : 'run',
+      cliVersion: options.cliVersion ?? null, agentSpecPath, claudeMd, integrate: real ? 'relay' : 'run',
       criteria, config,
     },
   });

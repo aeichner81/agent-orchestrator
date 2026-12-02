@@ -7,6 +7,7 @@ import {
 } from '@agent-relay/core';
 import { afterAll, describe, expect, it } from 'vitest';
 import { put, removeTempDirs, REPO_ROOT, tempDir } from '../../core/test/support/tmp.js';
+import { fakeWorkspace, passingChecks } from '../../core/test/support/workspace.js';
 import { main } from '../src/main.js';
 import type { CliIo } from '../src/prompts.js';
 
@@ -15,15 +16,7 @@ afterAll(removeTempDirs);
 const demo = JSON.parse(readFileSync(join(REPO_ROOT, 'fixtures/fake-runs/demo.json'), 'utf8')) as unknown;
 const SPEC = join(REPO_ROOT, 'fixtures/sample-spec/SPEC.md');
 
-const workspace = (overrides: Partial<Workspace> = {}): Workspace => ({
-  checkStartable: async () => {},
-  checkResumable: async () => {},
-  hideRelayFolder: async () => {},
-  prepare: async () => {},
-  commitAll: async () => 'abcdef1234567890',
-  diffFor: async () => ({ summary: '', stat: '', patch: '' }),
-  ...overrides,
-});
+const workspace = (overrides: Partial<Workspace> = {}): Workspace => fakeWorkspace(overrides).workspace;
 
 interface Setup {
   replies?: string[];
@@ -59,6 +52,7 @@ function cli(cwd: string, setup: Setup = {}) {
           { preflight: setup.preflight ?? (async () => ({ cliVersion: '2.1.328' })) },
         ),
         workspace: setup.workspace ?? workspace(),
+        checks: passingChecks(),
       };
     },
   };
@@ -121,7 +115,7 @@ describe('relay run --spec', () => {
     expect(run.text()).toMatch(/builder: T1/);
     expect(run.text()).toMatch(/Bash git push/);
     expect(run.text()).toMatch(/Blocked Bash: git push is blocked/);
-    expect(run.text()).toMatch(/Committed abcdef1/);
+    expect(run.text()).toMatch(/Committed 0000001/);
   });
 
   it('says when it removes billing variables (D41)', async () => {
@@ -271,7 +265,7 @@ describe('relay run --spec runs every task by default (D57)', () => {
     const run = cli(repo, { replies: [...QUESTIONS, 'a', 'a'] });
     expect(await main(fullRun(repo), run.io)).toBe(0);
     expect(run.replies).toEqual([]);
-    expect(eventsOf(repo)[0]).toMatchObject({ type: 'run_started', payload: { scope: 'all', integrate: 'skip' } });
+    expect(eventsOf(repo)[0]).toMatchObject({ type: 'run_started', payload: { scope: 'all', integrate: 'relay' } });
     expect(run.text()).toMatch(/: completed/);
     const done = eventsOf(repo).filter((e) => e.type === 'task_status' && e.payload.status === 'done');
     expect(done).toHaveLength(4);
@@ -415,5 +409,31 @@ describe('the budget prompt (AC-24, D56)', () => {
     const again = cli(repo, { replies: ['r', '100', 'a', 'a'] });
     expect(await main(['resume', runsIn(repo)[0]!, '--repo', repo], again.io)).toBe(0);
     expect(eventsOf(repo).filter((e) => e.type === 'run_resumed')[0]).toMatchObject({ payload: { raise: { runUsd: 100 } } });
+  });
+});
+
+describe('a Phase 4 run on screen (D59, D60, D63)', () => {
+  const replies = ['half up', 'first people', 'a', 'a'];
+
+  it('warns that Relay runs the build and tests itself, outside the guard', async () => {
+    const repo = tempDir();
+    const run = cli(repo, { replies: [...replies] });
+    await main(fullRun(repo), run.io);
+    expect(run.text()).toMatch(/Relay also runs your build and test commands/);
+  });
+
+  it('shows each merge', async () => {
+    const repo = tempDir();
+    const run = cli(repo, { replies: [...replies] });
+    await main(fullRun(repo), run.io);
+    expect(run.text()).toMatch(/Merged relay\/task-T1 into relay\/integration/);
+    expect(run.text()).toMatch(/> integrator: T1.*\[relay\]/);
+  });
+
+  it('describes worktrees in the help', async () => {
+    const run = cli(tempDir());
+    await main(['--help'], run.io);
+    expect(run.text()).toMatch(/its own worktree/);
+    expect(run.text()).toMatch(/never merges into your main branch/);
   });
 });

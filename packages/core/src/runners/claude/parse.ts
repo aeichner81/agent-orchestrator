@@ -29,7 +29,7 @@ function limitError(resetsAt: unknown): UsageLimitError {
 /** What the model's structured output means for each role. */
 function toResult(role: AgentRole, output: unknown): AgentResult {
   const kinds: Partial<Record<AgentRole, string>> = {
-    analyst: 'questions', planner: 'plan', builder: 'build', tester: 'test', reviewer: 'review',
+    analyst: 'questions', planner: 'plan', builder: 'build', tester: 'test', reviewer: 'review', integrator: 'integrate',
   };
   if (role === 'planner') {
     // A missing or odd plan is a validation failure, so the Planner gets to retry (RESEARCH 8).

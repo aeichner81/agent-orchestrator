@@ -266,14 +266,15 @@ describe('configured stage order (AC-31, D16)', () => {
 });
 
 describe('failures', () => {
-  it('fails the run if integration fails, which is not supported until Phase 4 (D24)', async () => {
+  it('sends a task back to its Builder if integration fails (AC-19)', async () => {
     const { events, result } = await run({
       tasks: one,
       overrides: { 'integrator:T1:1': { kind: 'integrate', merged: false, output: 'conflict' } },
     });
-    expect(result.outcome).toBe('failed');
-    expect(result.state.message).toMatch(/Phase 4/);
-    expect(ofType(events, 'merge')).toEqual([]);
+    expect(result.outcome).toBe('completed');
+    const back = ofType(events, 'handoff').find((e) => e.payload.from === 'integrator:T1');
+    expect(back?.payload).toMatchObject({ to: 'builder:T1', rejection: true, details: ['conflict'] });
+    expect(ofType(events, 'merge')).toHaveLength(1);
   });
 
   it('records an error and pauses the run if an agent call fails (D32)', async () => {

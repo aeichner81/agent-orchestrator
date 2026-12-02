@@ -44,7 +44,7 @@ const DNS_QUERIES = [
 const LOCAL_GIT = new Set([
   'init', 'status', 'add', 'commit', 'switch', 'checkout', 'branch', 'rev-parse', 'merge-base',
   'log', 'show', 'diff', 'config', 'for-each-ref', 'show-ref', 'symbolic-ref', 'rev-list',
-  '--version',
+  'worktree', 'merge', '--version',
 ]);
 const SAFE_SETTINGS =
   /^(core\.hooksPath|core\.fsmonitor|core\.autocrlf|commit\.gpgsign|user\.name|user\.email)=/;

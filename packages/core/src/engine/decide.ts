@@ -44,7 +44,7 @@ export function finalSummary(state: RunState) {
     blocked: tasks.filter((t) => t.status === 'queued').map((t) => t.id),
     costUsd: state.cost.totalUsd,
     // D50: Relay shows the command and the operator runs it. Only a real run has a branch to merge.
-    mergeCommand: state.integrate === 'skip' ? `git merge ${INTEGRATION_BRANCH}` : null,
+    mergeCommand: state.integrate !== 'run' ? `git merge ${INTEGRATION_BRANCH}` : null,
   };
 }
 
@@ -119,11 +119,6 @@ function bookkeeping(task: TaskState): Action | null {
       };
     }
     case 'merge': {
-      if (step.result.kind === 'integrate' && !step.result.merged) {
-        // D24: sending a failed integration back to the Builder (AC-19) arrives in Phase 4.
-        const message = `Integration of ${taskId} failed, which is not supported until Phase 4: ${step.result.output}`;
-        return { kind: 'finish', outcome: 'failed', message };
-      }
       return {
         kind: 'emit',
         event: {
@@ -148,10 +143,10 @@ const statusDraft = (taskId: string, status: TaskStatus): Draft => ({
   type: 'task_status', agent: 'engine', taskId, payload: { status },
 });
 
-function builtMessage(built: TaskState, tasks: TaskState[]): string {
+function builtMessage(built: TaskState, tasks: TaskState[], integrate: RunState['integrate']): string {
   const waiting = tasks.filter((t) => t.id !== built.id).map((t) => t.id);
   return (
-    `Built ${built.id} ("${built.title}") and committed it on relay/integration. ` +
+    `Built ${built.id} ("${built.title}") and committed it on ${integrate === 'relay' ? `relay/task-${built.id}` : 'relay/integration'}. ` +
     'It has not been tested or reviewed: those agents arrive in Phase 3. ' +
     `Not started: ${waiting.join(', ') || 'none'}.`
   );
@@ -161,7 +156,7 @@ function execution(state: RunState): Action[] {
   const tasks = tasksOf(state);
 
   const built = tasks.find((t) => t.step.kind === 'built');
-  if (built) return [{ kind: 'finish', outcome: 'built_one_task', message: builtMessage(built, tasks) }];
+  if (built) return [{ kind: 'finish', outcome: 'built_one_task', message: builtMessage(built, tasks, state.integrate) }];
 
   for (const task of tasks) {
     const action = bookkeeping(task);

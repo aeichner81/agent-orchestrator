@@ -71,7 +71,7 @@ Each phase ends with tests, lint and build passing, a summary, and a stop for yo
 
 ### Phase 4: Worktrees, parallel tasks, Integrator, resume
 - `git worktree add` per task, with Builders and Testers scoped to their worktree (`cwd`, guard root).
-- Integrator merges approved branches into `relay/integration`, runs the full suite, and sends the task back on failure or a non-trivial conflict.
+- Relay merges approved branches into `relay/integration` and runs the checks, calling the Integrator agent only for conflicts (D58). A task goes back to its Builder on failure or an unresolved conflict.
 - `relay resume <run-id>` rebuilds from events, skips finished tasks, and resumes interrupted agent sessions where possible.
 - Full transcripts saved per agent per task.
 - **You can run:** a real run with 2 parallel Builders. Kill it halfway, run `relay resume`, and it finishes without redoing done tasks.

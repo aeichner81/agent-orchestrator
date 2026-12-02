@@ -85,10 +85,12 @@ export class FakeRunner implements Runner {
     if (!entry) throw new Error(`No scripted response for ${key}`);
     for (const event of entry.events) {
       signal.throwIfAborted();
+      call.transcript?.(JSON.stringify(event));
       yield structuredClone(event);
     }
     if (this.options.hold) await untilAborted(this.options.hold(call), signal);
     signal.throwIfAborted();
+    call.transcript?.(JSON.stringify({ type: 'result', result: entry.result }));
     yield { type: 'result', result: structuredClone(entry.result) };
   }
 }

@@ -15,7 +15,7 @@ export function RunView({ model, fetchDiff }: { model: Model & { run: NonNullabl
       <Board columns={model.board} />
       <div className="work">
         <Swimlanes model={model} selected={selected} onSelect={setSelected} />
-        <DetailPane block={block} runId={model.run.runId} targetDir={model.run.targetDir} fetchDiff={fetchDiff} />
+        <DetailPane block={block} runId={model.run.runId} targetDir={model.run.targetDir} demo={model.meters.demo} fetchDiff={fetchDiff} />
       </div>
     </>
   );

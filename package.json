@@ -11,7 +11,8 @@
   "scripts": {
     "test": "vitest run",
     "lint": "eslint .",
-    "build": "tsc -b packages/core packages/cli && tsc -p tsconfig.test.json && tsc -p packages/dashboard && vite build packages/dashboard"
+    "build": "tsc -b packages/core packages/cli && tsc -p tsconfig.test.json && tsc -p packages/dashboard && vite build packages/dashboard",
+    "build:replay": "tsc -b packages/core packages/cli && node scripts/build-replay.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -1,0 +1,147 @@
+diff --git a/src/money.js b/src/money.js
+new file mode 100644
+index 0000000..b0701bf
+--- /dev/null
++++ b/src/money.js
+@@ -0,0 +1,29 @@
++// Money helpers. All amounts inside the program are integer cents.
++
++const DECIMAL = /^\d+(?:\.\d+)?$/;
++
++export function invalid(label, raw, reason) {
++  return new Error(`Invalid ${label} "${String(raw)}": ${reason}`);
++}
++
++// Parses a bill given as a decimal string or number into integer cents.
++// Rejects negatives, non-numeric input and more than two decimal places.
++export function parseBill(value) {
++  if (typeof value === 'number') {
++    if (!Number.isFinite(value)) throw invalid('bill', value, 'must be a number');
++    if (value < 0) throw invalid('bill', value, 'must not be negative');
++  } else if (typeof value !== 'string') {
++    throw invalid('bill', value, 'must be a number');
++  }
++
++  const text = typeof value === 'number' ? String(value) : value.trim();
++  if (text.startsWith('-')) throw invalid('bill', value, 'must not be negative');
++  if (!DECIMAL.test(text)) throw invalid('bill', value, 'must be a decimal number');
++
++  const [whole, fraction = ''] = text.split('.');
++  if (fraction.length > 2) throw invalid('bill', value, 'must have at most two decimal places');
++
++  const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
++  if (!Number.isSafeInteger(cents)) throw invalid('bill', value, 'is too large');
++  return cents;
++}
+diff --git a/src/validate.js b/src/validate.js
+new file mode 100644
+index 0000000..c83612b
+--- /dev/null
++++ b/src/validate.js
+@@ -0,0 +1,32 @@
++import { invalid } from './money.js';
++
++// Parses a non-negative whole number from a number or numeric string.
++function parseWhole(value, label) {
++  if (typeof value === 'number') {
++    if (!Number.isFinite(value)) throw invalid(label, value, 'must be a number');
++    if (value < 0) throw invalid(label, value, 'must not be negative');
++  } else if (typeof value !== 'string') {
++    throw invalid(label, value, 'must be a number');
++  }
++
++  const text = typeof value === 'number' ? String(value) : value.trim();
++  if (text.startsWith('-')) throw invalid(label, value, 'must not be negative');
++  if (!/^\d+(?:\.\d+)?$/.test(text)) throw invalid(label, value, 'must be a number');
++
++  const n = Number(text);
++  if (!Number.isInteger(n)) throw invalid(label, value, 'must be a whole number');
++  return n;
++}
++
++// Tip percentage: a whole number, 0 and values above 100 are allowed.
++export function parseTipPercent(value) {
++  return parseWhole(value, 'tip');
++}
++
++// Number of people: a whole number of at least 1, defaulting to 1.
++export function parsePeople(value) {
++  if (value === undefined) return 1;
++  const n = parseWhole(value, 'people');
++  if (n < 1) throw invalid('people', value, 'must be at least 1');
++  return n;
++}
+diff --git a/test/validate.test.js b/test/validate.test.js
+new file mode 100644
+index 0000000..1d8da72
+--- /dev/null
++++ b/test/validate.test.js
+@@ -0,0 +1,68 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { parseBill } from '../src/money.js';
++import { parseTipPercent, parsePeople } from '../src/validate.js';
++
++test('parseBill converts decimal strings to integer cents', () => {
++  assert.equal(parseBill('12'), 1200);
++  assert.equal(parseBill('12.5'), 1250);
++  assert.equal(parseBill('12.05'), 1205);
++  assert.equal(parseBill('0.01'), 1);
++  assert.equal(parseBill('0'), 0);
++  assert.equal(parseBill('0.00'), 0);
++});
++
++test('parseBill accepts numbers', () => {
++  assert.equal(parseBill(12.5), 1250);
++  assert.equal(parseBill(0), 0);
++  assert.equal(parseBill(3.07), 307);
++});
++
++test('parseBill rejects negatives, non-numeric and >2 decimal places, naming the value', () => {
++  for (const bad of ['-1', -1, -0.5, 'abc', '', '1.234', 1.234, '12,50', NaN, Infinity]) {
++    assert.throws(() => parseBill(bad), (err) => {
++      assert.ok(err instanceof Error);
++      assert.ok(err.message.includes(String(bad)), `message should name ${String(bad)}: ${err.message}`);
++      return true;
++    });
++  }
++});
++
++test('parseTipPercent accepts whole numbers including 0 and values above 100', () => {
++  assert.equal(parseTipPercent('0'), 0);
++  assert.equal(parseTipPercent('18'), 18);
++  assert.equal(parseTipPercent('100'), 100);
++  assert.equal(parseTipPercent('150'), 150);
++  assert.equal(parseTipPercent(20), 20);
++  assert.equal(parseTipPercent(0), 0);
++});
++
++test('parseTipPercent rejects negatives, fractions and non-numeric input, naming the value', () => {
++  for (const bad of ['-5', -5, '12.5', 12.5, 'abc', '', 'ten']) {
++    assert.throws(() => parseTipPercent(bad), (err) => {
++      assert.ok(err instanceof Error);
++      assert.ok(err.message.includes(String(bad)), `message should name ${String(bad)}: ${err.message}`);
++      return true;
++    });
++  }
++});
++
++test('parsePeople defaults to 1 when omitted', () => {
++  assert.equal(parsePeople(undefined), 1);
++});
++
++test('parsePeople accepts integers of 1 or more', () => {
++  assert.equal(parsePeople('1'), 1);
++  assert.equal(parsePeople('4'), 4);
++  assert.equal(parsePeople(7), 7);
++});
++
++test('parsePeople rejects values below 1, fractions and non-numeric input, naming the value', () => {
++  for (const bad of ['0', 0, '-2', -2, '2.5', 2.5, 'two', '']) {
++    assert.throws(() => parsePeople(bad), (err) => {
++      assert.ok(err instanceof Error);
++      assert.ok(err.message.includes(String(bad)), `message should name ${String(bad)}: ${err.message}`);
++      return true;
++    });
++  }
++});

@@ -1,0 +1,19 @@
+diff --git a/test/tip.test.js b/test/tip.test.js
+index 4ce6cfc..82cfba2 100644
+--- a/test/tip.test.js
++++ b/test/tip.test.js
+@@ -93,6 +93,14 @@ test('billSummary with zero bill and zero percent', () => {
+   assert.deepEqual(billSummary(0, 0), { billCents: 0, tipCents: 0, totalCents: 0 });
+ });
+ 
++test('AC-2: total is the bill plus the tip, with the tip rounded first', () => {
++  // $20.00 at 15% = $3.00 tip; total $23.00.
++  assert.equal(billSummary(2000, 15).totalCents, 2300);
++  // $0.25 at 50% = 12.5 cents -> 13 cents tip (rounded before adding); total 38 cents.
++  assert.equal(billSummary(25, 50).totalCents, 25 + tipCents(25, 50));
++  assert.equal(billSummary(25, 50).totalCents, 38);
++});
++
+ test('billSummary rejects invalid input', () => {
+   assert.throws(() => billSummary(-1, 10), Error);
+   assert.throws(() => billSummary(100, -5), Error);

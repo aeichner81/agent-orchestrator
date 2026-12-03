@@ -1,0 +1,99 @@
+diff --git a/src/tip.js b/src/tip.js
+index 47fcd7b..6f58aef 100644
+--- a/src/tip.js
++++ b/src/tip.js
+@@ -17,3 +17,16 @@ export function tipCents(billCents, pct) {
+   requireWhole(pct, 'tip');
+   return Math.floor((2 * billCents * pct + 100) / 200);
+ }
++
++// Total in integer cents: the bill plus the already-rounded tip.
++export function totalCents(billCents, tipCents) {
++  requireWhole(billCents, 'bill');
++  requireWhole(tipCents, 'tip');
++  return billCents + tipCents;
++}
++
++// Returns the bill, tip and total together, all in integer cents.
++export function billSummary(billCents, pct) {
++  const tip = tipCents(billCents, pct);
++  return { billCents, tipCents: tip, totalCents: totalCents(billCents, tip) };
++}
+diff --git a/test/tip.test.js b/test/tip.test.js
+index 4410328..82cfba2 100644
+--- a/test/tip.test.js
++++ b/test/tip.test.js
+@@ -1,6 +1,6 @@
+ import { test } from 'node:test';
+ import assert from 'node:assert/strict';
+-import { tipCents } from '../src/tip.js';
++import { tipCents, totalCents, billSummary } from '../src/tip.js';
+ 
+ test('tipCents rounds half-up to the cent (tie case: 0.125 -> 0.13)', () => {
+   // 25 cents at 50% = 12.5 cents, which rounds half-up to 13 cents.
+@@ -46,3 +46,65 @@ test('tipCents rejects negative, non-integer and non-numeric arguments', () => {
+   assert.throws(() => tipCents(100, 12.5), Error);
+   assert.throws(() => tipCents('abc', 10), Error);
+ });
++
++test('totalCents is the bill plus the already-rounded tip', () => {
++  // $48.37 bill + 871 cent tip = $57.08
++  assert.equal(totalCents(4837, 871), 5708);
++});
++
++test('totalCents with a zero tip equals the bill', () => {
++  assert.equal(totalCents(4837, 0), 4837);
++});
++
++test('totalCents with a zero bill equals the tip', () => {
++  assert.equal(totalCents(0, 250), 250);
++});
++
++test('totalCents of zero and zero is zero', () => {
++  assert.equal(totalCents(0, 0), 0);
++});
++
++test('totalCents uses integer cents with no floating-point drift', () => {
++  // 10 cents + 20 cents is exactly 30 cents.
++  assert.equal(totalCents(10, 20), 30);
++  assert.equal(Number.isInteger(totalCents(4837, 871)), true);
++});
++
++test('totalCents rejects negative, non-integer and non-numeric arguments', () => {
++  assert.throws(() => totalCents(-1, 10), Error);
++  assert.throws(() => totalCents(100, -5), Error);
++  assert.throws(() => totalCents(10.5, 10), Error);
++  assert.throws(() => totalCents(100, 12.5), Error);
++  assert.throws(() => totalCents('abc', 10), Error);
++  assert.throws(() => totalCents(100, 'abc'), Error);
++});
++
++test('billSummary returns bill, tip and total together in cents', () => {
++  // $48.37 at 18%: tip 871 cents, total 5708 cents.
++  assert.deepEqual(billSummary(4837, 18), { billCents: 4837, tipCents: 871, totalCents: 5708 });
++});
++
++test('billSummary total is bill plus the rounded tip', () => {
++  // 25 cents at 50% = 12.5 -> 13 cents tip; total 38 cents.
++  assert.deepEqual(billSummary(25, 50), { billCents: 25, tipCents: 13, totalCents: 38 });
++});
++
++test('billSummary with zero bill and zero percent', () => {
++  assert.deepEqual(billSummary(0, 0), { billCents: 0, tipCents: 0, totalCents: 0 });
++});
++
++test('AC-2: total is the bill plus the tip, with the tip rounded first', () => {
++  // $20.00 at 15% = $3.00 tip; total $23.00.
++  assert.equal(billSummary(2000, 15).totalCents, 2300);
++  // $0.25 at 50% = 12.5 cents -> 13 cents tip (rounded before adding); total 38 cents.
++  assert.equal(billSummary(25, 50).totalCents, 25 + tipCents(25, 50));
++  assert.equal(billSummary(25, 50).totalCents, 38);
++});
++
++test('billSummary rejects invalid input', () => {
++  assert.throws(() => billSummary(-1, 10), Error);
++  assert.throws(() => billSummary(100, -5), Error);
++  assert.throws(() => billSummary(10.5, 10), Error);
++  assert.throws(() => billSummary(100, 12.5), Error);
++  assert.throws(() => billSummary('abc', 10), Error);
++});

@@ -87,6 +87,15 @@ Each phase ends with tests, lint and build passing, a summary, and a stop for yo
 - **You can run:** open the Pages URL and watch a recorded run with no backend.
 
 ### Phase 7: Dogfooding
+Agreed 2026-12-03, in this order, each step stopping for the owner:
+1. Re-test once when a Tester failure leads to no change (D81).
+2. Forecaster brief with AC IDs, and `docs/METHOD.md` approved before the run.
+3. Scaffold the target with every dependency installed, and prove its tests run inside a worktree.
+4. Rehearsal with the default models on the sample spec.
+5. The recorded run.
+6. Publish: a public `makers-guild` repo, and the replay.
+7. Both READMEs.
+
 - Point Relay at `07-delivery-forecaster.md`, record the run, publish the replay, and fill in the README sections from the spec (pitch, GIF, replay link, architecture diagram, roster, guardrails, custom agents, "Built X with Relay" numbers, lessons, how it was built).
 - **You can run:** the forecaster repo built by Relay, plus the public replay.
 

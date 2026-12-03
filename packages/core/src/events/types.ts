@@ -100,6 +100,8 @@ export const RelayEventSchema = z.discriminatedUnion('type', [
     result: AgentResultSchema,
     /** D74: a Builder sent back for rework left nothing to commit. */
     unchanged: z.literal(true).optional(),
+    /** D81: nothing changed after a Tester failure, so the Tester checks once more. */
+    retest: z.literal(true).optional(),
   }),
   event('task_status', { status: TaskStatusSchema }),
   event('plan_accepted', {

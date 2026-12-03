@@ -3,19 +3,16 @@
 This note lets a new session, or a colleague, continue from where the last one stopped.
 
 ## Where things are
-- Phases 1 to 5 are merged into `main` (pull requests #1 to #5). CI passed on each.
-- Plan and decisions: `docs/PLAN.md`, `docs/DECISIONS.md` (D1-D80 agreed), spec revision 8 (Q1-Q31).
+- Phases 1 to 6 are merged into `main`. The replay is live at https://makers-guild.github.io/agent-orchestrator/ (AC-8).
+- The repo is `makers-guild/agent-orchestrator` and is public.
+- Plan and decisions: `docs/PLAN.md`, `docs/DECISIONS.md` (D1-D81), spec revision 9 (Q1-Q32).
 - Project rules are in `CLAUDE.md`. Notably: ask before changing behaviour that the spec or a decision sets.
-- The stalled rework round (a Builder sent back for rework changed nothing and the run paused for good) is fixed: D74, spec Q28, tests in `core/test/rework-stall.test.ts`. A real haiku run on 2026-12-03 completed with the change, but no task was sent back, so the rework path is covered by tests only.
+- Phase 7 has started. D81 (re-test once) is covered by `core/test/rework-stall.test.ts` only, not by a real run.
 
-## Phase 6 (on branch `phase-6`)
+## Phase 6
 - `npm run build:replay` (D78), the replay page (`dashboard/src/Replay.tsx`), `cli/src/replay/export.ts`, `.github/workflows/pages.yml`.
 - AC-40: `dashboard/test/replay.test.tsx`. AC-41: `cli/test/replay-export.test.ts`.
 - `fixtures/replay/` is a real haiku run: 6 tasks, one needing a human, then a retry.
-- **Not verified:** AC-8. It needs a merge to `main` and Pages enabled in the repo settings (Source: GitHub Actions). The workflow has not run.
-
-## Open issue: a wrong Tester failure can't be re-tested directly
-Seen in the recorded run. The Tester reported a failure because it could not read the spec. The Builder rightly changed nothing, so under D74 the task reached Needs human without being tested again. Retrying worked only because the operator's note asked for a small change. Needs the owner's decision.
 
 ## What Phase 5 added
 - `relay ui [run-id] [--repo <folder>] [--port <n>] [--no-open]` (D70): a read-only server on 127.0.0.1 (`packages/cli/src/ui/`) that serves the page, a server-sent event stream and the diff files only (D71).
@@ -59,8 +56,8 @@ Seen in the recorded run. The Tester reported a failure because it could not rea
 - A hard kill during a parallel run, a real usage limit, a real over-cap call.
 
 ## Next steps
-1. The owner does a real run and looks at the dashboard.
-2. Plan Phase 6 (replay and static site) or the SDK runner phase (D52), in plan mode first.
+1. Phase 7, in the order in `docs/PLAN.md`. Next: the forecaster brief and `docs/METHOD.md`.
+2. The SDK runner (D52), when the owner wants it.
 
 ## For later phases
 - Phase 6: feed `buildModel` the first n events for play and scrub, and bundle `diffs/`. The static site has no server, so `fetchDiff` and the event source need file-based versions.

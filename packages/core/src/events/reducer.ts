@@ -51,7 +51,7 @@ export type TaskStep =
   | { kind: 'built' };
 
 export interface Rejection {
-  by: 'tester' | 'reviewer' | 'integrator';
+  by: 'builder' | 'tester' | 'reviewer' | 'integrator';
   round: number;
   details: string[];
 }
@@ -213,7 +213,12 @@ function forward(state: RunState, task: TaskState, stage: TaskStage): HandoffSte
   };
 }
 
+const UNCHANGED = 'The Builder changed nothing';
+
 export function describeRejection(rejection: Rejection): string {
+  if (rejection.by === 'builder') {
+    return `${UNCHANGED} (round ${rejection.round}):\n${rejection.details.join('\n')}`;
+  }
   const points = rejection.details.map((point, i) => `${i + 1}. ${point}`).join('\n');
   if (rejection.by === 'integrator') {
     return `Integration failed (round ${rejection.round}):\n${rejection.details.join('\n')}`;
@@ -240,7 +245,13 @@ function onAgentFinished(state: RunState, event: EventOf<'agent_finished'>): voi
     };
   } else {
     const task = taskFor(state, event.taskId);
-    if (result.kind === 'build' && state.scope === 'first_task') {
+    if (result.kind === 'build' && event.payload.unchanged) {
+      // D74: what it was asked to fix still stands, so the next Builder is told that too.
+      const asked = task.feedback.filter((entry) => !entry.startsWith(UNCHANGED));
+      const rejection: Rejection = { by: 'builder', round: roundsOf(task), details: [result.summary] };
+      sendBack(state, task, rejection, 'the Builder changed nothing');
+      task.feedback = [...asked, ...task.feedback];
+    } else if (result.kind === 'build' && state.scope === 'first_task') {
       task.step = { kind: 'built' };
     } else if (result.kind === 'build') {
       task.step = { kind: 'handoff', handoff: forward(state, task, 'build') };
@@ -267,7 +278,7 @@ function onVerdict(state: RunState, event: EventOf<'verdict'>): void {
   sendBack(state, task, { by: role, round, details }, verdict === 'fail' ? 'tests failed' : 'changes requested');
 }
 
-/** A rejection by the Tester, the Reviewer or integration. They share one round counter (D19). */
+/** A rejection by the Tester, the Reviewer, integration or (D74) the Builder. One round counter (D19). */
 function sendBack(state: RunState, task: TaskState, rejection: Rejection, why: string): void {
   task.history.push(rejection);
   task.rejections += 1;

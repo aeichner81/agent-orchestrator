@@ -1,5 +1,6 @@
 # Spec 001: Agent Relay (multi-agent orchestrator)
 Status: Approved (owner, 2026-11-23)
+Revision 8 (2026-12-03): records the owner's answers Q29-Q31 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 7 (2026-12-02): records the owner's answer Q28 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 6 (2026-12-02): records the owner's answers Q25-Q27 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 5 (2026-12-02): records the owner's answers Q21-Q24 in section 8. The wording of the ACs and NFRs is unchanged.
@@ -192,3 +193,9 @@ AC-1 to AC-9 are the acceptance criteria from `SPEC.md`, in their original order
 
 **Resolved (operator, 2026-12-02, the stalled rework round; see `docs/DECISIONS.md` D74)**
 - Q28. **A Builder sent back for rework changes nothing.** It counts as a rejection by the Builder. (D74)
+
+**Resolved (operator, 2026-12-03, during Phase 6 planning; see `docs/DECISIONS.md` D75-D80)**
+- Q29. **Which run the public site plays.** A real run, committed to the repo. (D75)
+- Q30. **Private details in a published run.** Local paths are stripped, and the operator reviews it. (D76)
+- Q31. **Loading another log.** A file picker on the replay page. (D77)
+- Readings confirmed by approving the Phase 6 plan: the build command (D78), playback timing (D79), the Pages workflow (D80).

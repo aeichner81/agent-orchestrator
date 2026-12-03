@@ -98,3 +98,7 @@ th:first-child, td:first-child { text-align: left; }
 .diff { margin: 0; overflow-x: auto; font: 12px/1.4 ui-monospace, Consolas, monospace; }
 .diff .add { background: var(--good-soft); }
 .diff .del { background: var(--bad-soft); }
+
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.controls button { font: inherit; min-width: 88px; padding: 4px 12px; cursor: pointer; }
+.controls .scrub { flex: 1 1 200px; min-width: 0; }

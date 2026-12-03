@@ -1,0 +1,32 @@
+diff --git a/test/cli.test.js b/test/cli.test.js
+index ffa7d0e..f281645 100644
+--- a/test/cli.test.js
++++ b/test/cli.test.js
+@@ -116,6 +116,27 @@ test('too many arguments prints a usage line to stderr and exits 1', () => {
+   assert.match(err, /^Usage: /);
+ });
+ 
++test('AC-5: a zero bill, a zero tip and a tip above 100 are valid', () => {
++  let r = capture(['0', '0']);
++  assert.equal(r.code, 0);
++  assert.equal(r.err, '');
++  assert.match(r.out, /^Tip: 0\.00$/m);
++  assert.match(r.out, /^Total: 0\.00$/m);
++
++  // $100.00 at 150% = tip 150.00, total 250.00.
++  r = capture(['100', '150']);
++  assert.equal(r.code, 0);
++  assert.match(r.out, /^Tip: 150\.00$/m);
++  assert.match(r.out, /^Total: 250\.00$/m);
++});
++
++test('AC-4 via bin: negative bill is reported on stderr and exits 1', async () => {
++  const r = await runBin(['-5', '10']);
++  assert.equal(r.code, 1);
++  assert.equal(r.stdout, '');
++  assert.match(r.stderr, /-5/);
++});
++
+ test('bin/tip.js prints the result on stdout and exits 0', async () => {
+   const r = await runBin(['48.37', '18', '4']);
+   assert.equal(r.code, 0);

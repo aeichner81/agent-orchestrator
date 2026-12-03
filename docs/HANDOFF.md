@@ -1,12 +1,21 @@
-# Handoff: status as of 2026-12-02
+# Handoff: status as of 2026-12-03
 
 This note lets a new session, or a colleague, continue from where the last one stopped.
 
 ## Where things are
 - Phases 1 to 5 are merged into `main` (pull requests #1 to #5). CI passed on each.
-- Plan and decisions: `docs/PLAN.md`, `docs/DECISIONS.md` (D1-D74 agreed), spec revision 7 (Q1-Q28).
+- Plan and decisions: `docs/PLAN.md`, `docs/DECISIONS.md` (D1-D80 agreed), spec revision 8 (Q1-Q31).
 - Project rules are in `CLAUDE.md`. Notably: ask before changing behaviour that the spec or a decision sets.
 - The stalled rework round (a Builder sent back for rework changed nothing and the run paused for good) is fixed: D74, spec Q28, tests in `core/test/rework-stall.test.ts`. A real haiku run on 2026-12-03 completed with the change, but no task was sent back, so the rework path is covered by tests only.
+
+## Phase 6 (on branch `phase-6`)
+- `npm run build:replay` (D78), the replay page (`dashboard/src/Replay.tsx`), `cli/src/replay/export.ts`, `.github/workflows/pages.yml`.
+- AC-40: `dashboard/test/replay.test.tsx`. AC-41: `cli/test/replay-export.test.ts`.
+- `fixtures/replay/` is a real haiku run: 6 tasks, one needing a human, then a retry.
+- **Not verified:** AC-8. It needs a merge to `main` and Pages enabled in the repo settings (Source: GitHub Actions). The workflow has not run.
+
+## Open issue: a wrong Tester failure can't be re-tested directly
+Seen in the recorded run. The Tester reported a failure because it could not read the spec. The Builder rightly changed nothing, so under D74 the task reached Needs human without being tested again. Retrying worked only because the operator's note asked for a small change. Needs the owner's decision.
 
 ## What Phase 5 added
 - `relay ui [run-id] [--repo <folder>] [--port <n>] [--no-open]` (D70): a read-only server on 127.0.0.1 (`packages/cli/src/ui/`) that serves the page, a server-sent event stream and the diff files only (D71).

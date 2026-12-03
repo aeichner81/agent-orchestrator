@@ -1,0 +1,81 @@
+diff --git a/src/split.js b/src/split.js
+new file mode 100644
+index 0000000..595237f
+--- /dev/null
++++ b/src/split.js
+@@ -0,0 +1,17 @@
++import { invalid } from './money.js';
++
++// Splits a total in integer cents evenly among people.
++// Each share is floor(total / people); the first (total % people) shares
++// receive one extra cent, so the shares sum exactly to the total.
++export function shares(totalCents, people) {
++  if (!Number.isSafeInteger(totalCents) || totalCents < 0) {
++    throw invalid('total', totalCents, 'must be a non-negative whole number of cents');
++  }
++  if (!Number.isSafeInteger(people) || people < 1) {
++    throw invalid('people', people, 'must be a whole number of at least 1');
++  }
++
++  const base = Math.floor(totalCents / people);
++  const extra = totalCents % people;
++  return Array.from({ length: people }, (_, i) => (i < extra ? base + 1 : base));
++}
+diff --git a/test/split.test.js b/test/split.test.js
+new file mode 100644
+index 0000000..4deac1c
+--- /dev/null
++++ b/test/split.test.js
+@@ -0,0 +1,52 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { shares } from '../src/split.js';
++
++const sum = (arr) => arr.reduce((a, b) => a + b, 0);
++
++test('remainder 0: evenly divisible total gives equal shares', () => {
++  assert.deepEqual(shares(900, 3), [300, 300, 300]);
++  assert.equal(sum(shares(900, 3)), 900);
++});
++
++test('remainder 1: first person gets the extra cent', () => {
++  assert.deepEqual(shares(901, 3), [301, 300, 300]);
++  assert.equal(sum(shares(901, 3)), 901);
++});
++
++test('remainder people-1: first people-1 persons get the extra cent', () => {
++  assert.deepEqual(shares(902, 3), [301, 301, 300]);
++  assert.deepEqual(shares(1000, 4), [250, 250, 250, 250]);
++  assert.deepEqual(shares(1003, 4), [251, 251, 251, 250]);
++  assert.equal(sum(shares(1003, 4)), 1003);
++});
++
++test('single person gets the whole total', () => {
++  assert.deepEqual(shares(1234, 1), [1234]);
++  assert.deepEqual(shares(0, 1), [0]);
++});
++
++test('total of zero splits into zero shares', () => {
++  assert.deepEqual(shares(0, 3), [0, 0, 0]);
++});
++
++test('shares are integers and always sum exactly to the total', () => {
++  for (let total = 0; total <= 200; total++) {
++    for (let people = 1; people <= 12; people++) {
++      const result = shares(total, people);
++      assert.equal(result.length, people);
++      assert.equal(sum(result), total);
++      for (const s of result) assert.ok(Number.isInteger(s));
++      const max = Math.max(...result);
++      const min = Math.min(...result);
++      assert.ok(max - min <= 1, `shares should differ by at most 1 cent: ${result}`);
++    }
++  }
++});
++
++test('invalid inputs throw an Error naming the bad value', () => {
++  assert.throws(() => shares(100, 0), (err) => err instanceof Error && err.message.includes('0'));
++  assert.throws(() => shares(100, 2.5), (err) => err instanceof Error && err.message.includes('2.5'));
++  assert.throws(() => shares(-5, 2), (err) => err instanceof Error && err.message.includes('-5'));
++  assert.throws(() => shares(1.5, 2), (err) => err instanceof Error && err.message.includes('1.5'));
++});

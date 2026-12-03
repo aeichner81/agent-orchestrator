@@ -1,5 +1,6 @@
 # Spec 001: Agent Relay (multi-agent orchestrator)
 Status: Approved (owner, 2026-11-23)
+Revision 9 (2026-12-03): records the owner's answer Q32 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 8 (2026-12-03): records the owner's answers Q29-Q31 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 7 (2026-12-02): records the owner's answer Q28 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 6 (2026-12-02): records the owner's answers Q25-Q27 in section 8. The wording of the ACs and NFRs is unchanged.
@@ -199,3 +200,6 @@ AC-1 to AC-9 are the acceptance criteria from `SPEC.md`, in their original order
 - Q30. **Private details in a published run.** Local paths are stripped, and the operator reviews it. (D76)
 - Q31. **Loading another log.** A file picker on the replay page. (D77)
 - Readings confirmed by approving the Phase 6 plan: the build command (D78), playback timing (D79), the Pages workflow (D80).
+
+**Resolved (operator, 2026-12-03, during Phase 7 planning; see `docs/DECISIONS.md` D81)**
+- Q32. **A Tester failure that leads to no change.** The Tester checks once more before it counts further. (D81)

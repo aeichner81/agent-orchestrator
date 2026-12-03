@@ -33,6 +33,12 @@ export function buildPrompt(input: AgentInput): string {
         'Quote the test output in your report.',
     );
   }
+  if (input.retest) {
+    parts.push(
+      'The Builder was sent your failure report and changed nothing. Check again: was the failure real? ' +
+        `Report what you find this time.\n\n${input.retest}`,
+    );
+  }
   if (input.diff) {
     const { summary, stat, patch, truncated } = input.diff;
     const cut = truncated ? '\n(The patch was cut short. Read the files for the rest.)' : '';

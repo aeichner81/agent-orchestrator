@@ -69,6 +69,10 @@ export interface TaskState {
   feedback: string[];
   retryUsed: boolean;
   skipped: boolean;
+  /** D81: whether the one re-test has been used. An operator retry resets this. */
+  retested: boolean;
+  /** What the re-testing Tester is told, until its verdict. */
+  retest: string | null;
   /** What the Tester last reported, for the Gate 2 summary (AC-20). */
   lastTest: { passed: boolean; report: string } | null;
 }
@@ -182,6 +186,8 @@ function newTask(task: Task): TaskState {
     feedback: [],
     retryUsed: false,
     skipped: false,
+    retested: false,
+    retest: null,
     lastTest: null,
   };
 }
@@ -245,7 +251,14 @@ function onAgentFinished(state: RunState, event: EventOf<'agent_finished'>): voi
     };
   } else {
     const task = taskFor(state, event.taskId);
-    if (result.kind === 'build' && event.payload.unchanged) {
+    if (result.kind === 'build' && event.payload.retest) {
+      // D81: the failure may have been wrong, so it is checked again and not counted twice.
+      const failure = task.history.at(-1)!;
+      task.retested = true;
+      task.retest = `${describeRejection(failure)}\n\nThe Builder's explanation:\n${result.summary}`;
+      const handoff = forward(state, task, 'build');
+      task.step = { kind: 'handoff', handoff: { ...handoff, reason: 'nothing changed, so the Tester checks again' } };
+    } else if (result.kind === 'build' && event.payload.unchanged) {
       // D74: what it was asked to fix still stands, so the next Builder is told that too.
       const asked = task.feedback.filter((entry) => !entry.startsWith(UNCHANGED));
       const rejection: Rejection = { by: 'builder', round: roundsOf(task), details: [result.summary] };
@@ -269,7 +282,10 @@ function onAgentFinished(state: RunState, event: EventOf<'agent_finished'>): voi
 function onVerdict(state: RunState, event: EventOf<'verdict'>): void {
   const task = taskFor(state, event.taskId);
   const { role, verdict, details, round } = event.payload;
-  if (role === 'tester') task.lastTest = { passed: verdict === 'pass', report: details.join('\n') };
+  if (role === 'tester') {
+    task.lastTest = { passed: verdict === 'pass', report: details.join('\n') };
+    task.retest = null;
+  }
   const stage: TaskStage = role === 'tester' ? 'test' : 'review';
   if (verdict === 'pass' || verdict === 'approve') {
     task.step = { kind: 'handoff', handoff: forward(state, task, stage) };
@@ -318,6 +334,7 @@ function onGate(state: RunState, event: EventOf<'gate'>): void {
     if (decision === 'retry') {
       task.retryUsed = true;
       task.rejections = 0;
+      task.retested = false;
       if (note) task.feedback = [...task.feedback, `Note from the operator:\n${note}`];
       // Back to the queue, so the retry waits for a free slot like any other task.
       task.step = { kind: 'advance', to: 'queued' };

@@ -49,6 +49,8 @@ export interface AgentInput {
   diff?: { summary: string; stat: string; patch: string; truncated: boolean };
   /** For the Tester: the one command it may run, and the files it may change (D54). */
   testing?: { command: string; paths: string[] };
+  /** For the Tester: its own failure and why the Builder changed nothing (D81). */
+  retest?: string;
   /** Files that hold merge conflict markers, to be resolved (D64, D65). */
   conflicts?: string[];
 }

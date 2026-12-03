@@ -227,6 +227,9 @@ class Execution {
       ...(role === 'tester'
         ? { testing: { command: state.config.commands.test, paths: state.config.testPaths } }
         : {}),
+      ...(role === 'tester' && taskId && state.tasks[taskId]?.retest
+        ? { retest: state.tasks[taskId].retest }
+        : {}),
     };
     return {
       callId: `${agentId(role, taskId)}:${attempt}`,
@@ -392,7 +395,9 @@ class Execution {
       const changed = workspace && (role === 'builder' || role === 'tester')
         ? await this.commit(workspace, call)
         : true;
-      const unchanged = changed ? {} : { unchanged: true as const };
+      const unchanged = changed
+        ? {}
+        : { unchanged: true as const, ...(this.mayRetest(taskId!) ? { retest: true as const } : {}) };
       await this.emit({ type: 'agent_finished', agent, taskId, payload: { callId, role, result, ...unchanged } });
     } catch (error) {
       throw new AgentFailure(agent, taskId, error);
@@ -464,6 +469,14 @@ class Execution {
     if (!result.merged) return `The Integrator could not resolve the conflict in ${list}: ${result.output}`;
     const left = await workspace.conflictsLeft(this.state.targetDir, files);
     return left.length > 0 ? `Conflict markers are still in ${left.join(', ')}` : null;
+  }
+
+  /** D81: only a Tester failure, only once, and only when testing is what follows a build. */
+  private mayRetest(taskId: string): boolean {
+    const { tasks, config } = this.state;
+    const task = tasks[taskId];
+    const next = config.stageOrder[config.stageOrder.indexOf('build') + 1];
+    return task?.history.at(-1)?.by === 'tester' && !task.retested && next === 'test';
   }
 
   /**

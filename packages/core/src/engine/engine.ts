@@ -389,8 +389,11 @@ class Execution {
       let result = await this.collect(call);
       if (signal.aborted || !result) return;
       if (result.kind === 'questions') result = await this.limitQuestions(call, result);
-      if (workspace && (role === 'builder' || role === 'tester')) await this.commit(workspace, call);
-      await this.emit({ type: 'agent_finished', agent, taskId, payload: { callId, role, result } });
+      const changed = workspace && (role === 'builder' || role === 'tester')
+        ? await this.commit(workspace, call)
+        : true;
+      const unchanged = changed ? {} : { unchanged: true as const };
+      await this.emit({ type: 'agent_finished', agent, taskId, payload: { callId, role, result, ...unchanged } });
     } catch (error) {
       throw new AgentFailure(agent, taskId, error);
     }
@@ -463,8 +466,11 @@ class Execution {
     return left.length > 0 ? `Conflict markers are still in ${left.join(', ')}` : null;
   }
 
-  /** D39: committed before agent_finished, so a finished build always has its commit. */
-  private async commit(workspace: Workspace, call: AgentCall): Promise<void> {
+  /**
+   * D39: committed before agent_finished, so a finished build always has its commit.
+   * Returns false if a Builder sent back for rework changed nothing (D74).
+   */
+  private async commit(workspace: Workspace, call: AgentCall): Promise<boolean> {
     const conflicts = call.input.conflicts ?? [];
     if (conflicts.length > 0) {
       const left = await workspace.conflictsLeft(call.cwd, conflicts);
@@ -477,7 +483,8 @@ class Execution {
     const branch = taskBranch(call.taskId!);
     const sha = await this.locked(() => workspace.commitAll(call.cwd, message, marker, branch));
     // A Tester may find the tests it needs already exist. A Builder that changes nothing has failed (D39).
-    if (!sha && call.role === 'tester') return;
+    if (!sha && call.role === 'tester') return true;
+    if (!sha && (this.state.tasks[call.taskId!]?.history.length ?? 0) > 0) return false;
     if (!sha) throw new Error('The Builder changed nothing, so there is nothing to commit');
     await this.saveDiff(call, () => workspace.diffOfCommit(call.cwd, sha));
     await this.emit({
@@ -487,6 +494,7 @@ class Execution {
         text: `Committed ${sha.slice(0, 7)} on ${branch}`,
       },
     });
+    return true;
   }
 
   /** D21: extra questions are dropped, and the log says so. */

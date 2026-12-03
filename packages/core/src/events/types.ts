@@ -94,7 +94,13 @@ export const RelayEventSchema = z.discriminatedUnion('type', [
     source: z.enum(['planner', 'reload']).nullable(),
   }),
   event('run_finished', { outcome: RunOutcomeSchema, message: z.string().nullable() }),
-  event('agent_finished', { callId: z.string(), role: AgentRoleSchema, result: AgentResultSchema }),
+  event('agent_finished', {
+    callId: z.string(),
+    role: AgentRoleSchema,
+    result: AgentResultSchema,
+    /** D74: a Builder sent back for rework left nothing to commit. */
+    unchanged: z.literal(true).optional(),
+  }),
   event('task_status', { status: TaskStatusSchema }),
   event('plan_accepted', {
     graph: TaskGraphSchema,

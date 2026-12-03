@@ -108,7 +108,14 @@ export function Swimlanes({ model, selected, onSelect }: Props) {
                   markerEnd={`url(#${arrow.rejection ? 'head-back' : 'head'})`}
                 />
                 {arrow.rejection && (
-                  <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 4} textAnchor="middle">{arrow.label}</text>
+                  <text
+                    x={(x1 + x2) / 2}
+                    // Within one lane the arrow runs level with the blocks, so the label goes above them.
+                    y={y1 === y2 ? y1 - BLOCK / 2 - 3 : (y1 + y2) / 2 - 4}
+                    textAnchor="middle"
+                  >
+                    {arrow.label}
+                  </text>
                 )}
               </g>
             );

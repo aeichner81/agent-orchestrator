@@ -31,10 +31,11 @@ interface Props {
   block: Block | null;
   runId: string;
   targetDir: string;
+  demo: boolean;
   fetchDiff: FetchDiff;
 }
 
-export function DetailPane({ block, runId, targetDir, fetchDiff }: Props) {
+export function DetailPane({ block, runId, targetDir, demo, fetchDiff }: Props) {
   const diff = useDiff(block, runId, fetchDiff);
   return (
     <section aria-label="Details" className="details">
@@ -80,7 +81,7 @@ export function DetailPane({ block, runId, targetDir, fetchDiff }: Props) {
           {diff.loading ? (
             <p className="muted">Loading…</p>
           ) : diff.text === null ? (
-            <p className="muted">No diff for this block. Demo runs have none.</p>
+            <p className="muted">No diff for this block.{demo ? ' Demo runs have none.' : ''}</p>
           ) : (
             <pre className="diff">
               {diff.text.split('\n').map((line, i) => (

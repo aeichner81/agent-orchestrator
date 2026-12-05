@@ -1,5 +1,6 @@
 # Spec 001: Agent Relay (multi-agent orchestrator)
 Status: Approved (owner, 2026-11-23)
+Revision 10 (2026-12-05): NFR-9 asks for a screenshot in place of a GIF, on the owner's request (D84).
 Revision 9 (2026-12-03): records the owner's answer Q32 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 8 (2026-12-03): records the owner's answers Q29-Q31 in section 8. The wording of the ACs and NFRs is unchanged.
 Revision 7 (2026-12-02): records the owner's answer Q28 in section 8. The wording of the ACs and NFRs is unchanged.
@@ -116,7 +117,7 @@ AC-1 to AC-9 are the acceptance criteria from `SPEC.md`, in their original order
 - NFR-6 **Usage limits:** when the subscription's usage limit is hit (a rate-limit retry from the CLI), the run pauses at a safe point and tells the operator, and `relay resume` continues later (AC-6). [D7]
 - NFR-7 **Tech:** Node 20+, TypeScript, npm workspaces monorepo: `packages/core` (engine, graph, events, runners), `packages/cli`, `packages/dashboard` (Vite, React, TypeScript, plain CSS). Vitest for tests. zod (or similar) for task-graph validation. `fixtures/sample-spec/` holds a tiny spec (a tip calculator) for smoke runs.
 - NFR-8 **Platform:** runs natively on Windows (PowerShell), including paths with spaces. CI (GitHub Actions) runs tests on Ubuntu and deploys the static replay site to GitHub Pages. [D4]
-- NFR-9 **README:** a one-paragraph pitch; a GIF of the swimlane dashboard showing a rejection loop; a link to the live replay; an architecture diagram of the pipeline and gates; the agent roster table; the guardrails; how to define your own agents; "Built X with Relay" with numbers (tasks, rounds, cost, time); honest lessons; and a "How this was built with Claude Code" section linking to `docs/PLAN.md` and `docs/DECISIONS.md`.
+- NFR-9 **README:** a one-paragraph pitch; a screenshot of the swimlane dashboard showing a rejection loop; a link to the live replay; an architecture diagram of the pipeline and gates; the agent roster table; the guardrails; how to define your own agents; "Built X with Relay" with numbers (tasks, rounds, cost, time); honest lessons; and a "How this was built with Claude Code" section linking to `docs/PLAN.md` and `docs/DECISIONS.md`.
 
 ## 6. Agent roster (defaults)
 | Agent | Job | Can | Cannot | Default model |

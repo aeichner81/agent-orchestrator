@@ -89,3 +89,12 @@ describe('exporting a run (AC-41)', () => {
     expect(existsSync(join(options.outDir, 'diffs', 'old-T9-1.patch'))).toBe(true);
   });
 });
+
+describe('npm run build:replay', () => {
+  // On Windows, npm escapes the arguments twice when a script's first command is a .cmd shim, such
+  // as a package's own binary. A --repo with spaces then reaches the script as ^" garbage.
+  it('starts with node, so a folder with spaces arrives unchanged (AC-41)', () => {
+    const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
+    expect(scripts['build:replay']).toMatch(/^node /);
+  });
+});

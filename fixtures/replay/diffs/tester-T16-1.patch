@@ -1,0 +1,67 @@
+diff --git a/src/components/ShareBar.test.tsx b/src/components/ShareBar.test.tsx
+index f46a466..0815c99 100644
+--- a/src/components/ShareBar.test.tsx
++++ b/src/components/ShareBar.test.tsx
+@@ -1,5 +1,5 @@
+ // @vitest-environment jsdom
+-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { simulateA } from '../engine/simulate.js';
+ import { defaultScenario } from '../state/scenario.js';
+@@ -48,6 +48,26 @@ describe('ShareBar (AC-24, AC-25, AC-29)', () => {
+     expect(await screen.findByText(/Could not copy/)).toBeTruthy();
+   });
+ 
++  it('reports a failed copy when the browser has no clipboard', async () => {
++    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
++    render(<ShareBar scenario={scenario} result={result} warnings={[]} />);
++    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
++    expect(await screen.findByText(/Could not copy/)).toBeTruthy();
++    expect(writeText).not.toHaveBeenCalled();
++  });
++
++  it('every share control is a native, labelled button and the status is a live region (AC-29)', () => {
++    render(<ShareBar scenario={scenario} result={result} warnings={[]} />);
++    const bar = screen.getByRole('group', { name: 'Share' });
++    const buttons = within(bar).getAllByRole('button');
++    expect(buttons.map((b) => b.textContent)).toEqual(['Copy summary', 'Copy link', 'Print']);
++    for (const b of buttons) {
++      expect(b.tagName).toBe('BUTTON');
++      expect(b.getAttribute('type')).toBe('button');
++    }
++    expect(screen.getByRole('status').textContent).toBe('');
++  });
++
+   it('Print calls window.print', () => {
+     const print = vi.fn();
+     window.print = print;
+diff --git a/src/state/summary.test.ts b/src/state/summary.test.ts
+index 04fd93f..90e0f14 100644
+--- a/src/state/summary.test.ts
++++ b/src/state/summary.test.ts
+@@ -1,4 +1,5 @@
+ import { describe, expect, it } from 'vitest';
++import { formatDate } from '../components/format.js';
+ import { simulateA, simulateB } from '../engine/simulate.js';
+ import { defaultScenario } from './scenario.js';
+ import type { Scenario } from './scenario.js';
+@@ -41,6 +42,18 @@ describe('buildSummary (AC-24)', () => {
+     expect(text).toMatch(/We're 85% confident of completing at least \d+ items by 2 March 2026\./);
+   });
+ 
++  it('Question A: lists 50, 70, 85, 95 in order and the sentence uses the 85% date', () => {
++    const result = simulateA({ sample, startDate: base.startDate, seed: base.seed, remaining: { low: 40, high: 50 } });
++    const text = buildSummary({ scenario: base, result, warnings: [], link });
++    const percentLines = text.split('\n').filter((l) => /^- (50|70|85|95)%:/.test(l));
++    expect(percentLines.map((l) => l.slice(2, l.indexOf('%')))).toEqual(['50', '70', '85', '95']);
++    const row85 = result.rows.find((r) => r.percentile === 85)!;
++    expect(row85.value.capped).toBe(false);
++    const date85 = formatDate(row85.value.date!);
++    expect(text).toContain(`- 85%: ${date85}`);
++    expect(text).toContain(`We're 85% confident of finishing by ${date85}.`);
++  });
++
+   it('lists warnings and scope change', () => {
+     const s: Scenario = { ...base, scopeLow: 10, scopeHigh: 20 };
+     const result = simulateA({ sample, startDate: s.startDate, seed: s.seed, remaining: 40 });

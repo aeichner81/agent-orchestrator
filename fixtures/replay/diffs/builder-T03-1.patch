@@ -1,0 +1,273 @@
+diff --git a/src/engine/index.ts b/src/engine/index.ts
+new file mode 100644
+index 0000000..52901b3
+--- /dev/null
++++ b/src/engine/index.ts
+@@ -0,0 +1,3 @@
++export * from './prng.js';
++export * from './percentiles.js';
++export * from './simulate.js';
+diff --git a/src/engine/percentiles.test.ts b/src/engine/percentiles.test.ts
+new file mode 100644
+index 0000000..a6d29d9
+--- /dev/null
++++ b/src/engine/percentiles.test.ts
+@@ -0,0 +1,19 @@
++import { describe, expect, it } from 'vitest';
++import { percentileA, percentileB } from './percentiles.js';
++
++const data = Array.from({ length: 100 }, (_, i) => i + 1);
++describe('percentiles', () => {
++  it('A: smallest value with at least p% at or below', () => {
++    expect(percentileA(data, 50)).toBe(50);
++    expect(percentileA(data, 85)).toBe(85);
++    expect(percentileA(data, 95)).toBe(95);
++  });
++  it('B: largest value with at least p% at or above', () => {
++    expect(percentileB(data, 50)).toBe(51);
++    expect(percentileB(data, 85)).toBe(16);
++    expect(percentileB(data, 95)).toBe(6);
++  });
++  it('handles unsorted input', () => {
++    expect(percentileA([3, 1, 2, 5, 4], 70)).toBe(4);
++  });
++});
+diff --git a/src/engine/percentiles.ts b/src/engine/percentiles.ts
+new file mode 100644
+index 0000000..dd840c7
+--- /dev/null
++++ b/src/engine/percentiles.ts
+@@ -0,0 +1,15 @@
++export const PERCENTILES = [50, 70, 85, 95] as const;
++
++/** Question A: smallest value v such that at least p% of results are <= v. */
++export function percentileA(results: ArrayLike<number>, p: number): number {
++  const sorted = Float64Array.from(results).sort();
++  const need = Math.ceil((p / 100) * sorted.length - 1e-9);
++  return sorted[Math.max(need, 1) - 1];
++}
++
++/** Question B: largest value v such that at least p% of results are >= v. */
++export function percentileB(results: ArrayLike<number>, p: number): number {
++  const sorted = Float64Array.from(results).sort();
++  const need = Math.ceil((p / 100) * sorted.length - 1e-9);
++  return sorted[sorted.length - Math.max(need, 1)];
++}
+diff --git a/src/engine/simulate.test.ts b/src/engine/simulate.test.ts
+new file mode 100644
+index 0000000..f2c75cf
+--- /dev/null
++++ b/src/engine/simulate.test.ts
+@@ -0,0 +1,87 @@
++import { describe, expect, it } from 'vitest';
++import { CAPPED, simulateA, simulateB, weeksToDate } from './simulate.js';
++
++const start = '2026-01-05';
++describe('simulateA', () => {
++  it('AC-1: constant 5, 50 items is exactly 10 weeks', () => {
++    const r = simulateA({ sample: [5, 5, 5], remaining: 50, startDate: start, seed: 1 });
++    for (const row of r.rows) {
++      expect(row.value.weeks).toBe(10);
++      expect(row.value.date).toBe(weeksToDate(start, 10));
++    }
++    expect(weeksToDate(start, 10)).toBe('2026-03-16');
++  });
++  it('tolerance: 50 at 10% growth needs 55 items, not 56', () => {
++    const r = simulateA({ sample: [5], remaining: 50, startDate: start, seed: 1, growth: { low: 10, high: 10 } });
++    expect(r.rows[0].value.weeks).toBe(11);
++  });
++  it('AC-2: same seed same results, different seed differs', () => {
++    const inp = { sample: [0, 3, 8, 5, 2], remaining: { low: 20, high: 40 }, startDate: start, seed: 42 };
++    const a = simulateA(inp);
++    const b = simulateA(inp);
++    expect(Array.from(a.results)).toEqual(Array.from(b.results));
++    const c = simulateA({ ...inp, seed: 43 });
++    expect(Array.from(c.results)).not.toEqual(Array.from(a.results));
++  });
++  it('AC-3: growth never gives an earlier median', () => {
++    for (let seed = 0; seed < 20; seed++) {
++      const inp = { sample: [0, 3, 8, 5, 2, 9, 1], remaining: { low: 30, high: 60 }, startDate: start, seed };
++      const base = simulateA(inp);
++      const grown = simulateA({ ...inp, growth: { low: 10, high: 20 } });
++      expect(grown.rows[0].value.weeks).toBeGreaterThanOrEqual(base.rows[0].value.weeks);
++    }
++  });
++  it('range remaining samples uniformly', () => {
++    const r = simulateA({ sample: [1], remaining: { low: 1, high: 4 }, startDate: start, seed: 7, runs: 4000 });
++    const counts = [0, 0, 0, 0, 0];
++    for (const w of r.results) counts[w]++;
++    expect(counts[0]).toBe(0);
++    for (let i = 1; i <= 4; i++) expect(counts[i]).toBeGreaterThan(850);
++  });
++  it('draws weeks uniformly with replacement', () => {
++    // sample [0,10]: weeks needed is geometric(0.5), mean 2
++    const r = simulateA({ sample: [0, 10], remaining: 10, startDate: start, seed: 3, runs: 5000 });
++    const mean = r.results.reduce((a, b) => a + b, 0) / r.results.length;
++    expect(mean).toBeGreaterThan(1.9);
++    expect(mean).toBeLessThan(2.1);
++  });
++  it('caps at 1000 weeks', () => {
++    const r = simulateA({ sample: [0, 0, 1], remaining: 100000, startDate: start, seed: 1, runs: 20 });
++    for (const v of r.results) expect(v).toBe(CAPPED);
++    expect(r.rows[0].value.capped).toBe(true);
++    expect(r.rows[0].value.date).toBeNull();
++  });
++  it('10k runs well under 1s', () => {
++    const t = performance.now();
++    simulateA({
++      sample: [3, 5, 4, 6, 2, 7, 5, 4],
++      remaining: { low: 50, high: 80 },
++      startDate: start,
++      seed: 1,
++      growth: { low: 5, high: 15 },
++    });
++    expect(performance.now() - t).toBeLessThan(800);
++  });
++});
++
++describe('simulateB', () => {
++  it('constant 5 over 4 whole weeks gives 20', () => {
++    const r = simulateB({ sample: [5], startDate: start, targetDate: '2026-02-04', seed: 1 }); // 30 days
++    expect(r.weeks).toBe(4);
++    for (const row of r.rows) expect(row.value).toBe(20);
++  });
++  it('flags a date less than a week away', () => {
++    const r = simulateB({ sample: [5], startDate: start, targetDate: '2026-01-11', seed: 1 });
++    expect(r.lessThanAWeek).toBe(true);
++    expect(r.rows[0].value).toBe(0);
++  });
++  it('growth divides and floors', () => {
++    const r = simulateB({ sample: [5], startDate: start, targetDate: '2026-02-02', seed: 1, growth: { low: 10, high: 10 } });
++    expect(r.rows[0].value).toBe(Math.floor(20 / 1.1));
++  });
++  it('higher confidence means fewer items', () => {
++    const r = simulateB({ sample: [0, 3, 8, 5], startDate: start, targetDate: '2026-03-02', seed: 9 });
++    const v = r.rows.map((x) => x.value);
++    expect(v).toEqual([...v].sort((a, b) => b - a));
++  });
++});
+diff --git a/src/engine/simulate.ts b/src/engine/simulate.ts
+new file mode 100644
+index 0000000..767ff17
+--- /dev/null
++++ b/src/engine/simulate.ts
+@@ -0,0 +1,119 @@
++import { randomInt, runStreams } from './prng.js';
++import { PERCENTILES, percentileA, percentileB } from './percentiles.js';
++
++export const DEFAULT_RUNS = 10000;
++export const MAX_WEEKS = 1000;
++/** Weeks value used for a run that hit the cap ("more than 1,000 weeks"). */
++export const CAPPED = MAX_WEEKS + 1;
++const EPS = 1e-9;
++
++export interface Range {
++  low: number;
++  high: number;
++}
++
++export interface BaseInput {
++  /** Weekly counts in the sample. */
++  sample: number[];
++  /** Start date, ISO YYYY-MM-DD. */
++  startDate: string;
++  seed: number;
++  runs?: number;
++  /** Scope growth in percent, e.g. {low:10, high:20}. */
++  growth?: Range;
++}
++
++export interface QuestionAInput extends BaseInput {
++  remaining: number | Range;
++}
++export interface QuestionBInput extends BaseInput {
++  targetDate: string;
++}
++
++export interface PercentileRow<T> {
++  percentile: number;
++  value: T;
++}
++
++export interface ResultA {
++  kind: 'A';
++  /** Weeks per run (CAPPED if cap reached). */
++  results: Int32Array;
++  rows: PercentileRow<{ weeks: number; date: string | null; capped: boolean }>[];
++}
++export interface ResultB {
++  kind: 'B';
++  weeks: number;
++  /** True when the target date is less than a week after the start. */
++  lessThanAWeek: boolean;
++  results: Int32Array;
++  rows: PercentileRow<number>[];
++}
++
++function parseIso(s: string): number {
++  const [y, m, d] = s.split('-').map(Number);
++  return Date.UTC(y, m - 1, d);
++}
++
++export function addDays(iso: string, days: number): string {
++  return new Date(parseIso(iso) + days * 86400000).toISOString().slice(0, 10);
++}
++
++/** start + 7n days. */
++export function weeksToDate(start: string, n: number): string {
++  return addDays(start, 7 * n);
++}
++
++export function wholeWeeksBetween(start: string, target: string): number {
++  return Math.max(0, Math.floor((parseIso(target) - parseIso(start)) / 86400000 / 7));
++}
++
++function growthFactor(rng: () => number, g?: Range): number {
++  // Always draw so the stream stays aligned whether or not growth is set.
++  const u = rng();
++  if (!g) return 1;
++  return 1 + (g.low + u * (g.high - g.low)) / 100;
++}
++
++export function simulateA(input: QuestionAInput): ResultA {
++  const { sample, seed, startDate } = input;
++  const runs = input.runs ?? DEFAULT_RUNS;
++  const rem =
++    typeof input.remaining === 'number' ? { low: input.remaining, high: input.remaining } : input.remaining;
++  const results = new Int32Array(runs);
++  const len = sample.length;
++  for (let r = 0; r < runs; r++) {
++    const { weeks, ranges } = runStreams(seed, r);
++    const n = randomInt(ranges, rem.low, rem.high);
++    const target = Math.ceil(n * growthFactor(ranges, input.growth) - EPS);
++    let done = 0;
++    let w = 0;
++    while (done < target && w < MAX_WEEKS) {
++      done += sample[Math.floor(weeks() * len)];
++      w++;
++    }
++    results[r] = done >= target ? w : CAPPED;
++  }
++  const rows = PERCENTILES.map((p) => {
++    const weeks = percentileA(results, p);
++    const capped = weeks > MAX_WEEKS;
++    return { percentile: p, value: { weeks, capped, date: capped ? null : weeksToDate(startDate, weeks) } };
++  });
++  return { kind: 'A', results, rows };
++}
++
++export function simulateB(input: QuestionBInput): ResultB {
++  const { sample, seed } = input;
++  const runs = input.runs ?? DEFAULT_RUNS;
++  const weeksN = wholeWeeksBetween(input.startDate, input.targetDate);
++  const results = new Int32Array(runs);
++  const len = sample.length;
++  for (let r = 0; r < runs; r++) {
++    const { weeks, ranges } = runStreams(seed, r);
++    let total = 0;
++    for (let w = 0; w < weeksN; w++) total += sample[Math.floor(weeks() * len)];
++    results[r] = Math.floor(total / growthFactor(ranges, input.growth) + EPS);
++  }
++  const rows = PERCENTILES.map((p) => ({ percentile: p, value: percentileB(results, p) }));
++  return { kind: 'B', weeks: weeksN, lessThanAWeek: weeksN === 0, results, rows };
++}

@@ -1,0 +1,200 @@
+diff --git a/src/engine/history.test.ts b/src/engine/history.test.ts
+new file mode 100644
+index 0000000..c62b07a
+--- /dev/null
++++ b/src/engine/history.test.ts
+@@ -0,0 +1,73 @@
++import { describe, expect, it } from 'vitest';
++import { bucketDates, historyFromCounts, selectSample, weekStart } from './history.js';
++
++describe('weekStart', () => {
++  it('returns the Monday', () => {
++    expect(weekStart('2026-03-02')).toBe('2026-03-02'); // Monday
++    expect(weekStart('2026-03-08')).toBe('2026-03-02'); // Sunday
++    expect(weekStart('2026-03-04')).toBe('2026-03-02');
++    expect(weekStart('2026-01-01')).toBe('2025-12-29');
++  });
++  it('rejects invalid dates', () => {
++    expect(() => weekStart('2026-02-30')).toThrow();
++  });
++});
++
++describe('bucketDates (AC-4)', () => {
++  it('counts rows per week and fills gaps with 0', () => {
++    const dates = ['2026-03-02', '2026-03-06', '2026-03-08', '2026-03-23'];
++    expect(bucketDates(dates, '2026-06-01')).toEqual([
++      { start: '2026-03-02', count: 3 },
++      { start: '2026-03-09', count: 0 },
++      { start: '2026-03-16', count: 0 },
++      { start: '2026-03-23', count: 1 },
++    ]);
++  });
++  it('drops the week containing today', () => {
++    const dates = ['2026-03-02', '2026-03-10', '2026-03-12'];
++    const r = bucketDates(dates, '2026-03-11');
++    expect(r).toEqual([{ start: '2026-03-02', count: 1 }]);
++  });
++  it('handles 300 rows', () => {
++    const dates: string[] = [];
++    for (let i = 0; i < 300; i++) dates.push(i % 2 ? '2026-01-05' : '2026-01-14');
++    expect(bucketDates(dates, '2026-12-01')).toEqual([
++      { start: '2026-01-05', count: 150 },
++      { start: '2026-01-12', count: 150 },
++    ]);
++  });
++  it('returns empty for no dates', () => {
++    expect(bucketDates([], '2026-01-01')).toEqual([]);
++  });
++});
++
++describe('historyFromCounts', () => {
++  it('assigns consecutive Mondays', () => {
++    expect(historyFromCounts([1, 2], '2026-03-04')).toEqual([
++      { start: '2026-03-02', count: 1 },
++      { start: '2026-03-09', count: 2 },
++    ]);
++  });
++});
++
++describe('selectSample (AC-13, AC-14)', () => {
++  const h = historyFromCounts([1, 2, 3, 4, 5], '2026-03-02');
++  it('samples only weeks in the window', () => {
++    expect(selectSample(h, { start: 1, end: 3 }).sample).toEqual([2, 3, 4]);
++  });
++  it('omits excluded weeks', () => {
++    expect(selectSample(h, { start: 0, end: 4 }, new Set([1, 4])).sample).toEqual([1, 3, 4]);
++  });
++  it('reports empty sample', () => {
++    const r = selectSample(h, { start: 2, end: 2 }, new Set([2]));
++    expect(r.emptyReason).toBe('empty');
++    expect(r.message).toBeTruthy();
++    expect(selectSample([], { start: 0, end: 0 }).emptyReason).toBe('empty');
++  });
++  it('reports all zeros', () => {
++    const z = historyFromCounts([0, 0, 4], '2026-03-02');
++    const r = selectSample(z, { start: 0, end: 1 });
++    expect(r.emptyReason).toBe('all-zero');
++    expect(selectSample(z, { start: 0, end: 2 }).emptyReason).toBeNull();
++  });
++});
+diff --git a/src/engine/history.ts b/src/engine/history.ts
+new file mode 100644
+index 0000000..2fc1987
+--- /dev/null
++++ b/src/engine/history.ts
+@@ -0,0 +1,93 @@
++import type { SampleResult, WeekCount } from './types.js';
++
++const DAY_MS = 86_400_000;
++
++/** Parse YYYY-MM-DD to a UTC day number (days since epoch). No time zones involved. */
++function toDayNumber(iso: string): number {
++  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
++  if (!m) throw new Error(`Invalid date: ${iso}`);
++  const y = Number(m[1]);
++  const mo = Number(m[2]);
++  const d = Number(m[3]);
++  const ms = Date.UTC(y, mo - 1, d);
++  const check = new Date(ms);
++  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) {
++    throw new Error(`Invalid date: ${iso}`);
++  }
++  return Math.round(ms / DAY_MS);
++}
++
++function fromDayNumber(n: number): string {
++  return new Date(n * DAY_MS).toISOString().slice(0, 10);
++}
++
++/** Monday on or before the given ISO date. */
++export function weekStart(iso: string): string {
++  const n = toDayNumber(iso);
++  // Day 0 (1970-01-01) was a Thursday; Monday-based index = (n + 3) mod 7.
++  const dow = (((n + 3) % 7) + 7) % 7;
++  return fromDayNumber(n - dow);
++}
++
++/**
++ * Bucket completion dates (ISO calendar dates) into Monday-start weeks.
++ * Weeks between the first and last completion with nothing finished are 0.
++ * The week containing `today` is dropped. Each date is one completed item.
++ */
++export function bucketDates(dates: string[], today: string): WeekCount[] {
++  if (dates.length === 0) return [];
++  const counts = new Map<number, number>();
++  for (const d of dates) {
++    const w = toDayNumber(weekStart(d));
++    counts.set(w, (counts.get(w) ?? 0) + 1);
++  }
++  const keys = [...counts.keys()];
++  const first = Math.min(...keys);
++  const last = Math.max(...keys);
++  const todayWeek = toDayNumber(weekStart(today));
++  const weeks: WeekCount[] = [];
++  for (let w = first; w <= last; w += 7) {
++    if (w === todayWeek) continue;
++    weeks.push({ start: fromDayNumber(w), count: counts.get(w) ?? 0 });
++  }
++  return weeks;
++}
++
++/** Build a history from typed weekly counts, oldest first, ending at `firstWeekStart` + n weeks. */
++export function historyFromCounts(counts: number[], firstWeekStart: string): WeekCount[] {
++  const first = toDayNumber(weekStart(firstWeekStart));
++  return counts.map((count, i) => ({ start: fromDayNumber(first + i * 7), count }));
++}
++
++/**
++ * Apply a window [start, end] (inclusive indexes into history) and a set of
++ * excluded week indexes (into history) to produce the sample.
++ */
++export function selectSample(
++  history: WeekCount[],
++  window: { start: number; end: number },
++  excluded: ReadonlySet<number> | number[] = new Set<number>(),
++): SampleResult {
++  const ex = excluded instanceof Set ? excluded : new Set(excluded);
++  const lo = Math.max(0, window.start);
++  const hi = Math.min(history.length - 1, window.end);
++  const sample: number[] = [];
++  for (let i = lo; i <= hi; i++) {
++    if (!ex.has(i)) sample.push(history[i]!.count);
++  }
++  if (sample.length === 0) {
++    return {
++      sample,
++      emptyReason: 'empty',
++      message: 'No weeks are selected, so there is nothing to forecast from. Widen the window or include some weeks.',
++    };
++  }
++  if (sample.every((c) => c === 0)) {
++    return {
++      sample,
++      emptyReason: 'all-zero',
++      message: 'Every selected week finished 0 items, so no forecast is possible. Choose weeks with completed work.',
++    };
++  }
++  return { sample, emptyReason: null, message: null };
++}
+diff --git a/src/engine/types.ts b/src/engine/types.ts
+new file mode 100644
+index 0000000..289bc42
+--- /dev/null
++++ b/src/engine/types.ts
+@@ -0,0 +1,16 @@
++/** One week of history. `start` is the Monday, as an ISO calendar date (YYYY-MM-DD). */
++export interface WeekCount {
++  start: string;
++  count: number;
++}
++
++export type EmptySampleReason = 'empty' | 'all-zero';
++
++export interface SampleResult {
++  /** Counts of the weeks that will be sampled, in order. */
++  sample: number[];
++  /** Set when no forecast is possible. */
++  emptyReason: EmptySampleReason | null;
++  /** Human-readable message for emptyReason, or null. */
++  message: string | null;
++}

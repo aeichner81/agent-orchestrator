@@ -1,0 +1,38 @@
+diff --git a/src/components/WeeklyTable.test.tsx b/src/components/WeeklyTable.test.tsx
+index d57e071..1071026 100644
+--- a/src/components/WeeklyTable.test.tsx
++++ b/src/components/WeeklyTable.test.tsx
+@@ -1,6 +1,7 @@
+ // @vitest-environment jsdom
+ import { describe, it, expect, vi, afterEach } from 'vitest';
+ import { render, screen, fireEvent, cleanup } from '@testing-library/react';
++import userEvent from '@testing-library/user-event';
+ import { WeeklyTable } from './WeeklyTable.js';
+ 
+ afterEach(cleanup);
+@@ -122,6 +123,25 @@ describe('WeeklyTable', () => {
+     expect(screen.getByRole('table', { name: 'Items finished per week' })).toBeTruthy();
+   });
+ 
++  // AC-29: the table can be edited and applied with the keyboard alone.
++  it('edits a count, adds a week and applies using only the keyboard', async () => {
++    const onApply = vi.fn();
++    const user = userEvent.setup();
++    render(<WeeklyTable weeks={[1, 2]} onApply={onApply} />);
++    const first = screen.getByLabelText('Items finished in week 1');
++    first.focus();
++    await user.keyboard('{Backspace}8');
++    expect((first as HTMLInputElement).value).toBe('8');
++    const add = screen.getByRole('button', { name: 'Add week' });
++    add.focus();
++    await user.keyboard('{Enter}');
++    expect(screen.getByLabelText('Items finished in week 3')).toBeTruthy();
++    const apply = screen.getByRole('button', { name: 'Apply counts' });
++    apply.focus();
++    await user.keyboard('{Enter}');
++    expect(onApply).toHaveBeenCalledWith([8, 2, 0]);
++  });
++
+   // AC-11 / AC-10: a dataset arriving from outside (a demo) replaces the table contents.
+   it('shows new weeks when a new dataset is passed in', () => {
+     const { rerender } = render(<WeeklyTable weeks={[1, 2]} onApply={vi.fn()} />);

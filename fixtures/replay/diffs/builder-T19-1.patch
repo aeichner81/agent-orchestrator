@@ -1,0 +1,130 @@
+diff --git a/docs/DECISIONS.md b/docs/DECISIONS.md
+index c45e32e..3f7c178 100644
+--- a/docs/DECISIONS.md
++++ b/docs/DECISIONS.md
+@@ -8,3 +8,8 @@ Operator's answers from the plan.
+ 4. **Date parsing (AC-4, AC-9).** Default format DD/MM/YYYY; the user can pick DD/MM/YYYY, MM/DD/YYYY or ISO.
+ 6. **Theme (AC-27, AC-30).** Light/dark follows `prefers-color-scheme` only; no manual toggle (none in the spec). Charts use one blue family: `--chart-accent` for the recommended 85%, `--chart-muted-1..3` for the rest. Print styles hide buttons and form controls (AC-25).
+ 5. **Bad input rows.** Each CSV row is one completed item; rows are counted per week. Rows with an empty or unreadable date are skipped; the preview shows how many and which. They don't block the forecast. If no row has a readable date, there is no forecast, only a message saying why. In the weekly table only whole numbers ≥ 0 are accepted; anything else is flagged next to the cell and must be fixed.
++
++7. **Accessibility audit (AC-29).** `src/App.test.tsx` walks every input tab and asserts each input, select, textarea and button has an accessible name (aria-label, aria-labelledby, label or text) and that none has a positive or negative tabindex, so all controls are reachable in natural tab order. Sliders and tabs use native or ARIA roles already covered by component tests.
++8. **Contrast (AC-27).** `src/styles/theme.test.ts` checks WCAG ratios in light and dark: body and muted text at least 4.5:1, focus ring and chart accent at least 3:1. No theme changes were needed.
++9. **Performance (AC-7).** Simulation runs in a Web Worker (`src/worker/`), so the UI thread only posts a job and renders the result. A test runs 10,000 runs of Question A in-process and asserts it takes under 1 second (a warm second run, after one warm-up). On the dev machine it is a small fraction of that. Because it runs off the main thread, typing and scrolling stay responsive while it works.
++10. **Build (AC-8).** `npm test`, `npm run lint` and `npm run build` are the release gate.
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index 8471d41..3366721 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -280,3 +280,73 @@ describe('App', () => {
+     expect(screen.getByRole('button', { name: 'Print' })).toBeTruthy();
+   });
+ });
++
++/** Accessible name from aria-label, aria-labelledby, a <label>, or (for buttons) text content. */
++function nameOf(el: Element): string {
++  const aria = el.getAttribute('aria-label')?.trim();
++  if (aria) return aria;
++  const by = el.getAttribute('aria-labelledby');
++  if (by) {
++    const t = by
++      .split(/\s+/)
++      .map((id) => document.getElementById(id)?.textContent ?? '')
++      .join(' ')
++      .trim();
++    if (t) return t;
++  }
++  const labels = (el as HTMLInputElement).labels;
++  if (labels && labels.length > 0) {
++    const t = Array.from(labels)
++      .map((l) => l.textContent ?? '')
++      .join(' ')
++      .trim();
++    if (t) return t;
++  }
++  if (el.tagName === 'BUTTON') return (el.textContent ?? '').trim();
++  return '';
++}
++
++describe('accessibility (AC-29)', () => {
++  const audit = () => {
++    const controls = Array.from(document.querySelectorAll('input, select, textarea, button'));
++    expect(controls.length).toBeGreaterThan(5);
++    const unnamed = controls.filter((c) => !nameOf(c)).map((c) => c.outerHTML.slice(0, 120));
++    expect(unnamed).toEqual([]);
++    // Keyboard reachable: no positive or negative tabindex on controls.
++    const bad = controls.filter((c) => c.getAttribute('tabindex') !== null && c.getAttribute('tabindex') !== '0');
++    expect(bad).toEqual([]);
++  };
++
++  it('every control has an accessible name, across every input tab', async () => {
++    const { runner, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await settle();
++    await sentence();
++    audit();
++    fireEvent.click(screen.getByRole('tab', { name: 'CSV' }));
++    fireEvent.change(screen.getByLabelText('Paste CSV text'), { target: { value: 'Completed\n05/01/2026\nbad' } });
++    audit();
++    for (const t of screen.getAllByRole('tab')) {
++      fireEvent.click(t);
++      audit();
++    }
++  });
++});
++
++describe('performance (AC-7)', () => {
++  it('10,000 runs finish well under a second in the engine', () => {
++    const run = () =>
++      handleRequest({
++        id: 1,
++        question: 'A',
++        input: { sample: ROLLER, remaining: 60, startDate: TODAY, seed: 7, runs: 10000 },
++      });
++    run();
++    const t0 = performance.now();
++    const res = run();
++    const ms = performance.now() - t0;
++    expect(res.ok).toBe(true);
++    expect(ms).toBeLessThan(1000);
++  });
++});
+diff --git a/src/App.tsx b/src/App.tsx
+index 346bbad..8dfe5de 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -86,7 +86,6 @@ export function App({ runner, today }: AppProps = {}) {
+       active = false;
+     };
+     // Runs once on start.
+-    // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, []);
+ 
+   // Keep the hash in step with the scenario.
+diff --git a/src/components/ResultsPanel.test.tsx b/src/components/ResultsPanel.test.tsx
+index 3bb03f4..f528261 100644
+--- a/src/components/ResultsPanel.test.tsx
++++ b/src/components/ResultsPanel.test.tsx
+@@ -2,7 +2,7 @@
+ import { render, screen, within } from '@testing-library/react';
+ import { expect, it } from 'vitest';
+ import { healthChecks } from '../engine/health.js';
+-import { simulateA, simulateB, weeksToDate } from '../engine/simulate.js';
++import { simulateA, simulateB } from '../engine/simulate.js';
+ import { formatDate } from './format.js';
+ import { ResultsPanel } from './ResultsPanel.js';
+ 
+diff --git a/src/data/csv.ts b/src/data/csv.ts
+index a6a2b3f..b7183a2 100644
+--- a/src/data/csv.ts
++++ b/src/data/csv.ts
+@@ -23,7 +23,8 @@ export function parseCsv(text: string): ParsedCsv {
+   let line = 1;
+   let start: number | null = null;
+   const starts: number[] = [];
+-  const src = text.replace(/^﻿/, '');
++  // eslint-disable-next-line no-irregular-whitespace
++  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text; //﻿/, '');
+   const endRow = () => {
+     row.push(field);
+     field = '';

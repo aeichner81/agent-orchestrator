@@ -1,0 +1,346 @@
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index 134a095..d58bb40 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -65,6 +65,15 @@ describe('App', () => {
+     expect(screen.getByRole('heading', { name: 'When Will It Be Done?' })).toBeTruthy();
+   });
+ 
++  it('shows the Why this works panel (AC-23)', () => {
++    render(<App runner={makeRunner().runner} today={TODAY} />);
++    expect(screen.getByRole('heading', { name: 'Why this works' })).toBeTruthy();
++    expect(screen.getByRole('button', { name: 'Replay' })).toBeTruthy();
++    expect(screen.getByTestId('why-chart')).toBeTruthy();
++    expect(screen.getByRole('img', { name: /Animated example of 20 simulation runs/ })).toBeTruthy();
++    expect(screen.getByText('Show the runs as a table', { selector: 'summary' })).toBeTruthy();
++  });
++
+   it('forecasts from a demo dataset and shows the run chart (AC-12)', async () => {
+     const { runner, jobs, settle } = makeRunner();
+     render(<App runner={runner} today={TODAY} />);
+diff --git a/src/App.tsx b/src/App.tsx
+index cf3b9c0..73227b0 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -6,6 +6,7 @@ import { ResultsPanel } from './components/ResultsPanel.js';
+ import { RunChart } from './components/RunChart.js';
+ import { ShareBar } from './components/ShareBar.js';
+ import { WeeklyTable } from './components/WeeklyTable.js';
++import { WhyPanel } from './components/WhyPanel.js';
+ import { healthChecks } from './engine/health.js';
+ import { selectSample, weekStart } from './engine/history.js';
+ import type { WeekCount } from './engine/types.js';
+@@ -203,6 +204,8 @@ export function App({ runner, today }: AppProps = {}) {
+         />
+         {forecast.result && <ShareBar scenario={scenario} result={forecast.result} warnings={warnings} />}
+       </section>
++
++      <WhyPanel />
+     </main>
+   );
+ }
+diff --git a/src/components/WhyPanel.module.css b/src/components/WhyPanel.module.css
+new file mode 100644
+index 0000000..8fdcbd9
+--- /dev/null
++++ b/src/components/WhyPanel.module.css
+@@ -0,0 +1,15 @@
++.panel { margin: 1.5rem 0; }
++.svg { width: 100%; height: auto; max-width: 40rem; }
++.tick { fill: var(--text-muted); font-size: 10px; }
++.bar { fill: var(--chart-muted-1); }
++.barLate { fill: var(--chart-muted-1); opacity: 0.5; }
++.marker { stroke: var(--chart-accent); stroke-width: 2; }
++.status { color: var(--text-muted); }
++.button { font: inherit; padding: 0.4rem 0.9rem; cursor: pointer; }
++.button:focus-visible, .details summary:focus-visible { outline: 3px solid var(--chart-accent); outline-offset: 2px; }
++.details { margin-top: 1rem; }
++.table { border-collapse: collapse; margin-top: 0.5rem; }
++.table th, .table td { border: 1px solid var(--chart-grid); padding: 0.2rem 0.6rem; text-align: left; }
++@media (prefers-reduced-motion: reduce) {
++  .panel * { transition: none; animation: none; }
++}
+diff --git a/src/components/WhyPanel.test.tsx b/src/components/WhyPanel.test.tsx
+new file mode 100644
+index 0000000..60086b8
+--- /dev/null
++++ b/src/components/WhyPanel.test.tsx
+@@ -0,0 +1,127 @@
++// @vitest-environment jsdom
++import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { percentileA } from '../engine/percentiles.js';
++import { simulateA } from '../engine/simulate.js';
++import { EXAMPLE_RUNS, EXAMPLE_SEED, WhyPanel } from './WhyPanel.js';
++
++// The component keeps its sample and remaining items private, so the test states them here.
++const EXAMPLE_SAMPLE = [3, 5, 4, 2, 6, 4, 3, 5];
++const EXAMPLE_REMAINING = 20;
++
++function mockMotion(reduce: boolean) {
++  window.matchMedia = ((q: string) => ({
++    matches: reduce && q.includes('reduce'),
++    media: q,
++    addEventListener: () => {},
++    removeEventListener: () => {},
++  })) as unknown as typeof window.matchMedia;
++}
++
++/** The weeks-per-run the engine produces for the example, with the same fixed seed. */
++function engineWeeks(): number[] {
++  const r = simulateA({
++    sample: EXAMPLE_SAMPLE,
++    remaining: EXAMPLE_REMAINING,
++    startDate: '2026-01-05',
++    seed: EXAMPLE_SEED,
++    runs: EXAMPLE_RUNS,
++  });
++  return Array.from(r.results);
++}
++
++beforeEach(() => {
++  vi.useFakeTimers();
++  mockMotion(false);
++});
++afterEach(() => {
++  cleanup();
++  vi.useRealTimers();
++});
++
++describe('WhyPanel', () => {
++  it('explains the 85th percentile, story points and the limits (AC-23)', () => {
++    render(<WhyPanel />);
++    expect(screen.getByRole('heading', { name: 'Why this works' })).toBeTruthy();
++    expect(screen.getByText(/85th percentile for commitments/)).toBeTruthy();
++    expect(screen.getByText(/story points/i, { selector: 'h3' })).toBeTruthy();
++    expect(screen.getByText(/look like the sampled ones/)).toBeTruthy();
++  });
++
++  it('animates 20 runs and replay restarts them (AC-23)', () => {
++    render(<WhyPanel />);
++    expect(screen.getByText('Showing 0 of 20 runs.')).toBeTruthy();
++    act(() => {
++      vi.advanceTimersByTime(400 * 25);
++    });
++    expect(screen.getByText('Showing 20 of 20 runs.')).toBeTruthy();
++    expect(screen.getByTestId('why-run-19')).toBeTruthy();
++    fireEvent.click(screen.getByRole('button', { name: 'Replay' }));
++    expect(screen.getByText('Showing 0 of 20 runs.')).toBeTruthy();
++    // The bars are removed on replay and drawn again one by one.
++    expect(screen.queryByTestId('why-run-0')).toBeNull();
++    act(() => {
++      vi.advanceTimersByTime(400 * 3);
++    });
++    expect(screen.getByText('Showing 3 of 20 runs.')).toBeTruthy();
++    expect(screen.getByTestId('why-run-2')).toBeTruthy();
++    expect(screen.queryByTestId('why-run-3')).toBeNull();
++  });
++
++  it('the animated example is driven by the engine with a fixed seed (AC-23)', () => {
++    render(<WhyPanel />);
++    act(() => {
++      vi.advanceTimersByTime(400 * 25);
++    });
++    const expected = engineWeeks();
++    expect(expected).toHaveLength(20);
++    // Every bar in the SVG is drawn once per run.
++    const svg = screen.getByTestId('why-chart');
++    expect(svg.querySelectorAll('rect')).toHaveLength(20);
++    // The 85% marker is the 85th percentile of the engine's 20 runs.
++    const p85 = percentileA(expected, 85);
++    expect(screen.getByText(`85%: ${p85} weeks`)).toBeTruthy();
++  });
++
++  it('provides a table of the 20 runs that matches the engine, the same on every render (AC-28)', () => {
++    const { unmount } = render(<WhyPanel />);
++    const read = () => [...screen.getAllByRole('row', { hidden: true })].map((r) => r.textContent);
++    const first = read();
++    expect(first).toHaveLength(21);
++    // Each data row shows the run number and the weeks the engine computed for it.
++    const expected = engineWeeks();
++    const rows = screen.getAllByRole('row', { hidden: true }).slice(1);
++    rows.forEach((row, i) => {
++      const cells = row.querySelectorAll('th, td');
++      expect(cells[0]!.textContent).toBe(String(i + 1));
++      expect(cells[1]!.textContent).toBe(String(expected[i]));
++    });
++    unmount();
++    render(<WhyPanel />);
++    expect(read()).toEqual(first);
++  });
++
++  it('shows all runs at once with reduced motion (AC-29)', () => {
++    mockMotion(true);
++    render(<WhyPanel />);
++    expect(screen.getByText('Showing 20 of 20 runs.')).toBeTruthy();
++    expect(screen.getByTestId('why-run-19')).toBeTruthy();
++    // Replay is a real button, so it works from the keyboard.
++    expect(screen.getByRole('button', { name: 'Replay' }).tagName).toBe('BUTTON');
++  });
++
++  it('is keyboard operable: Replay can take focus and the runs table opens from its summary (AC-29)', () => {
++    render(<WhyPanel />);
++    const replay = screen.getByRole('button', { name: 'Replay' }) as HTMLButtonElement;
++    expect(replay.disabled).toBe(false);
++    expect(replay.tabIndex).not.toBe(-1);
++    replay.focus();
++    expect(document.activeElement).toBe(replay);
++
++    const summary = screen.getByText('Show the runs as a table', { selector: 'summary' });
++    expect(summary.tagName).toBe('SUMMARY');
++    expect(summary.closest('details')).not.toBeNull();
++    summary.focus();
++    expect(document.activeElement).toBe(summary);
++  });
++});
+diff --git a/src/components/WhyPanel.tsx b/src/components/WhyPanel.tsx
+new file mode 100644
+index 0000000..b53580d
+--- /dev/null
++++ b/src/components/WhyPanel.tsx
+@@ -0,0 +1,145 @@
++import { useEffect, useMemo, useState } from 'react';
++import { percentileA } from '../engine/percentiles.js';
++import { simulateA } from '../engine/simulate.js';
++import styles from './WhyPanel.module.css';
++
++export const EXAMPLE_SEED = 20240601;
++export const EXAMPLE_RUNS = 20;
++const EXAMPLE_SAMPLE = [3, 5, 4, 2, 6, 4, 3, 5];
++const EXAMPLE_REMAINING = 20;
++const STEP_MS = 400;
++
++function prefersReducedMotion(): boolean {
++  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
++    ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
++    : false;
++}
++
++export function WhyPanel() {
++  const weeks = useMemo(() => {
++    const r = simulateA({
++      sample: EXAMPLE_SAMPLE,
++      remaining: EXAMPLE_REMAINING,
++      startDate: '2026-01-05',
++      seed: EXAMPLE_SEED,
++      runs: EXAMPLE_RUNS,
++    });
++    return { all: Array.from(r.results), p85: percentileA(r.results, 85) };
++  }, []);
++
++  const reduced = prefersReducedMotion();
++  const [shown, setShown] = useState(reduced ? EXAMPLE_RUNS : 0);
++  const [round, setRound] = useState(0);
++
++  useEffect(() => {
++    if (prefersReducedMotion()) {
++      setShown(EXAMPLE_RUNS);
++      return undefined;
++    }
++    setShown(0);
++    const id = setInterval(() => {
++      setShown((s) => {
++        if (s + 1 >= EXAMPLE_RUNS) clearInterval(id);
++        return Math.min(EXAMPLE_RUNS, s + 1);
++      });
++    }, STEP_MS);
++    return () => clearInterval(id);
++  }, [round]);
++
++  const max = Math.max(...weeks.all);
++  const rowH = 14;
++  const left = 28;
++  const width = 320;
++  const unit = (width - left - 8) / max;
++  const height = EXAMPLE_RUNS * rowH + 24;
++
++  return (
++    <section aria-labelledby="why-title" className={styles.panel}>
++      <h2 id="why-title">Why this works</h2>
++      <p>
++        We don&apos;t guess. We replay your own history: each simulated week picks one of your real past weeks at
++        random, and we keep going until the work is done. Do that thousands of times and you see the whole range
++        of what could happen.
++      </p>
++      <h3>Why the 85th percentile for commitments</h3>
++      <p>
++        The 85% line is the date that 85 out of 100 simulated futures beat. It leaves room for a bad week or two
++        without padding the date so much that it&apos;s useless. The 50% line is a coin flip, so don&apos;t promise it.
++      </p>
++      <h3>Why story points aren&apos;t needed</h3>
++      <p>
++        Counting finished items already captures how big the work usually is, because small and large items both
++        show up in your history. Estimating each item adds effort, not accuracy.
++      </p>
++      <h3>What this can&apos;t tell you</h3>
++      <p>
++        It assumes the coming weeks will look like the sampled ones. It forecasts a team, never a person.
++      </p>
++
++      <h3>See it in 20 runs</h3>
++      <p>
++        Each bar is one run: how many weeks it took to finish {EXAMPLE_REMAINING} items, using weekly counts of{' '}
++        {EXAMPLE_SAMPLE.join(', ')}. The marked line is the 85th percentile of these 20 runs.
++      </p>
++      <svg
++        role="img"
++        aria-label={`Animated example of ${EXAMPLE_RUNS} simulation runs`}
++        viewBox={`0 0 ${width} ${height}`}
++        className={styles.svg}
++        data-testid="why-chart"
++      >
++        {weeks.all.slice(0, shown).map((w, i) => (
++          <g key={i} data-testid={`why-run-${i}`}>
++            <text x={0} y={i * rowH + 11} className={styles.tick}>
++              {i + 1}
++            </text>
++            <rect
++              x={left}
++              y={i * rowH + 2}
++              width={w * unit}
++              height={rowH - 4}
++              className={w <= weeks.p85 ? styles.bar : styles.barLate}
++            />
++          </g>
++        ))}
++        <line
++          x1={left + weeks.p85 * unit}
++          x2={left + weeks.p85 * unit}
++          y1={0}
++          y2={EXAMPLE_RUNS * rowH}
++          className={styles.marker}
++        />
++        <text x={left + weeks.p85 * unit} y={EXAMPLE_RUNS * rowH + 14} textAnchor="middle" className={styles.tick}>
++          85%: {weeks.p85} weeks
++        </text>
++      </svg>
++      <p role="status" className={styles.status}>
++        Showing {shown} of {EXAMPLE_RUNS} runs.
++      </p>
++      <button type="button" className={styles.button} onClick={() => setRound((r) => r + 1)}>
++        Replay
++      </button>
++
++      <details className={styles.details}>
++        <summary>Show the runs as a table</summary>
++        <table className={styles.table}>
++          <caption>Weeks taken by each of the {EXAMPLE_RUNS} example runs</caption>
++          <thead>
++            <tr>
++              <th scope="col">Run</th>
++              <th scope="col">Weeks</th>
++            </tr>
++          </thead>
++          <tbody>
++            {weeks.all.map((w, i) => (
++              <tr key={i}>
++                <th scope="row">{i + 1}</th>
++                <td>{w}</td>
++              </tr>
++            ))}
++          </tbody>
++        </table>
++      </details>
++    </section>
++  );
++}

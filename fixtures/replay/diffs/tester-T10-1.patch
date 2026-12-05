@@ -1,0 +1,151 @@
+diff --git a/src/components/CsvImport.test.tsx b/src/components/CsvImport.test.tsx
+index afd4201..e4af62b 100644
+--- a/src/components/CsvImport.test.tsx
++++ b/src/components/CsvImport.test.tsx
+@@ -1,5 +1,6 @@
+ // @vitest-environment jsdom
+ import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
++import userEvent from '@testing-library/user-event';
+ import { afterEach, expect, it, vi } from 'vitest';
+ import { CsvImport } from './CsvImport.js';
+ 
+@@ -20,6 +21,19 @@ function paste(text: string) {
+   fireEvent.change(screen.getByLabelText('Paste CSV text'), { target: { value: text } });
+ }
+ 
++const DAY = 86_400_000;
++const FIRST_MONDAY = Date.UTC(2026, 0, 5); // 5 January 2026 is a Monday
++
++function isoOf(ms: number): string {
++  return new Date(ms).toISOString().slice(0, 10);
++}
++
++function dmyOf(ms: number): string {
++  const d = new Date(ms);
++  const p = (n: number) => String(n).padStart(2, '0');
++  return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
++}
++
+ it('maps the date column and shows weekly counts and skipped rows', () => {
+   const onApply = vi.fn();
+   render(<CsvImport today="2026-12-05" onApply={onApply} />);
+@@ -59,7 +73,119 @@ it('shows a message and offers no history when no date is valid', () => {
+ it('labels every control', () => {
+   render(<CsvImport today="2026-12-05" onApply={() => {}} />);
+   paste(CSV);
++  expect(screen.getByLabelText('Paste CSV text')).toBeTruthy();
+   expect(screen.getByLabelText('Upload a CSV file')).toBeTruthy();
+   expect(screen.getByLabelText('Date column')).toBeTruthy();
+   expect(screen.getByLabelText('Date format')).toBeTruthy();
+ });
++
++it('offers the date column headers and defaults the format to DD/MM/YYYY (AC-9)', () => {
++  render(<CsvImport today="2026-12-05" onApply={() => {}} />);
++  paste(CSV);
++  const col = screen.getByLabelText('Date column') as HTMLSelectElement;
++  expect(Array.from(col.options).map((o) => o.textContent)).toEqual(['id', 'title', 'done']);
++  const fmt = screen.getByLabelText('Date format') as HTMLSelectElement;
++  expect(fmt.value).toBe('DD/MM/YYYY');
++  expect(Array.from(fmt.options).map((o) => o.value)).toEqual(['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']);
++});
++
++it('shows a preview of the parsed rows with the parsed date for the chosen column (AC-9)', () => {
++  render(<CsvImport today="2026-12-05" onApply={() => {}} />);
++  paste(CSV);
++  fireEvent.change(screen.getByLabelText('Date column'), { target: { value: '2' } });
++
++  const preview = screen.getByRole('table', { name: /Preview of the first 7 of 7 rows/ });
++  const body = within(preview).getAllByRole('row').slice(1);
++  expect(body).toHaveLength(7);
++  const cellsOf = (r: HTMLElement) => within(r).getAllByRole('cell').map((c) => c.textContent);
++  expect(cellsOf(body[0]!)).toEqual(['2', '1', 'a', '02/03/2026', '2026-03-02']);
++  // file row 6 is "5,e," with an empty date
++  expect(cellsOf(body[4]!)).toEqual(['6', '5', 'e', '', 'Skipped']);
++  // file row 7 is "6,f,31/02/2026", not a real date
++  expect(cellsOf(body[5]!)).toEqual(['7', '6', 'f', '31/02/2026', 'Skipped']);
++});
++
++it('maps a 300-row DD/MM/YYYY column to the expected weekly counts (AC-4)', () => {
++  // 30 consecutive weeks, counts 8..12 that sum to 300; rows fall on Mon-Fri of each week.
++  const counts = Array.from({ length: 30 }, (_, w) => 8 + ((w * 3) % 5));
++  expect(counts.reduce((a, b) => a + b, 0)).toBe(300);
++
++  const lines = ['id,title,done'];
++  let id = 0;
++  counts.forEach((n, w) => {
++    for (let j = 0; j < n; j++) {
++      id++;
++      const day = FIRST_MONDAY + (w * 7 + (j % 5)) * DAY;
++      lines.push(`${id},item ${id},${dmyOf(day)}`);
++    }
++  });
++  expect(lines.length - 1).toBe(300);
++
++  render(<CsvImport today="2026-12-05" onApply={() => {}} />);
++  paste(lines.join('\n'));
++  fireEvent.change(screen.getByLabelText('Date column'), { target: { value: '2' } });
++
++  const weekly = within(screen.getByRole('table', { name: 'Weekly counts' }));
++  const got = weekly
++    .getAllByRole('row')
++    .slice(1)
++    .map((r) => {
++      const [start, count] = within(r).getAllByRole('cell');
++      return { start: start!.textContent, count: Number(count!.textContent) };
++    });
++  expect(got).toEqual(counts.map((c, w) => ({ start: isoOf(FIRST_MONDAY + w * 7 * DAY), count: c })));
++  expect(screen.getByRole('status').textContent).toContain('300 rows read, 0 skipped');
++});
++
++it('reads the same column differently when the date format is changed (AC-9)', async () => {
++  const user = userEvent.setup();
++  render(<CsvImport today="2026-12-05" onApply={() => {}} />);
++  paste('id,done\n1,13/03/2026\n2,03/04/2026');
++  fireEvent.change(screen.getByLabelText('Date column'), { target: { value: '1' } });
++  expect(screen.getByRole('status').textContent).toContain('2 rows read, 0 skipped');
++
++  await user.selectOptions(screen.getByLabelText('Date format'), 'MM/DD/YYYY');
++  expect(screen.getByRole('status').textContent).toContain('1 rows read, 1 skipped');
++  expect(screen.getByRole('list', { name: 'Skipped rows' }).textContent).toContain(
++    'Row 2: unreadable date "13/03/2026"',
++  );
++
++  await user.selectOptions(screen.getByLabelText('Date format'), 'YYYY-MM-DD');
++  expect(screen.getByRole('status').textContent).toContain('0 rows read, 2 skipped');
++  expect(screen.getByRole('alert').textContent).toContain('No row has a readable date');
++  expect(screen.queryByRole('button', { name: 'Use this history' })).toBeNull();
++});
++
++it('reads an uploaded CSV file into the same mapping and preview (AC-9)', async () => {
++  render(<CsvImport today="2026-12-05" onApply={() => {}} />);
++  const file = new File([CSV], 'items.csv', { type: 'text/csv' });
++  // jsdom's File has no text() method, so stand in for it with the same content.
++  Object.defineProperty(file, 'text', { value: async () => CSV });
++  fireEvent.change(screen.getByLabelText('Upload a CSV file'), { target: { files: [file] } });
++
++  await screen.findByRole('table', { name: /Preview of the first 7 of 7 rows/ });
++  fireEvent.change(screen.getByLabelText('Date column'), { target: { value: '2' } });
++  expect(screen.getByRole('status').textContent).toContain('5 rows read, 2 skipped');
++  const weekly = within(screen.getByRole('table', { name: 'Weekly counts' }));
++  const first = weekly.getAllByRole('row')[1]!;
++  expect(within(first).getAllByRole('cell').map((c) => c.textContent)).toEqual(['2026-03-02', '3']);
++});
++
++it('lets a keyboard user move through the controls in order (AC-29)', async () => {
++  const user = userEvent.setup();
++  render(<CsvImport today="2026-12-05" onApply={() => {}} />);
++  paste(CSV);
++  fireEvent.change(screen.getByLabelText('Date column'), { target: { value: '2' } });
++  const textarea = screen.getByLabelText('Paste CSV text');
++  await user.click(textarea);
++  expect(document.activeElement).toBe(textarea);
++
++  await user.tab();
++  expect(document.activeElement).toBe(screen.getByLabelText('Upload a CSV file'));
++  await user.tab();
++  expect(document.activeElement).toBe(screen.getByLabelText('Date column'));
++  await user.tab();
++  expect(document.activeElement).toBe(screen.getByLabelText('Date format'));
++  await user.tab();
++  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Use this history' }));
++});

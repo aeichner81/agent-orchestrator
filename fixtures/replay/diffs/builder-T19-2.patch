@@ -1,0 +1,93 @@
+diff --git a/docs/DECISIONS.md b/docs/DECISIONS.md
+index 3f7c178..63696c7 100644
+--- a/docs/DECISIONS.md
++++ b/docs/DECISIONS.md
+@@ -10,6 +10,6 @@ Operator's answers from the plan.
+ 5. **Bad input rows.** Each CSV row is one completed item; rows are counted per week. Rows with an empty or unreadable date are skipped; the preview shows how many and which. They don't block the forecast. If no row has a readable date, there is no forecast, only a message saying why. In the weekly table only whole numbers ≥ 0 are accepted; anything else is flagged next to the cell and must be fixed.
+ 
+ 7. **Accessibility audit (AC-29).** `src/App.test.tsx` walks every input tab and asserts each input, select, textarea and button has an accessible name (aria-label, aria-labelledby, label or text) and that none has a positive or negative tabindex, so all controls are reachable in natural tab order. Sliders and tabs use native or ARIA roles already covered by component tests.
+-8. **Contrast (AC-27).** `src/styles/theme.test.ts` checks WCAG ratios in light and dark: body and muted text at least 4.5:1, focus ring and chart accent at least 3:1. No theme changes were needed.
++8. **Contrast (AC-27).** `src/styles/theme.test.ts` checks WCAG ratios in light and dark: body and muted text at least 4.5:1, focus ring and chart accent at least 3:1. Component stylesheets must not hard-code colours (checked in `theme.test.ts`): they use tokens only. Added a `--danger` token (light `#b00020`, dark `#ff8a95`) for errors, and the run chart uses `--text-muted`, `--text`, `--chart-accent` and `--chart-muted-2`, so charts and errors follow the dark theme.
+ 9. **Performance (AC-7).** Simulation runs in a Web Worker (`src/worker/`), so the UI thread only posts a job and renders the result. A test runs 10,000 runs of Question A in-process and asserts it takes under 1 second (a warm second run, after one warm-up). On the dev machine it is a small fraction of that. Because it runs off the main thread, typing and scrolling stay responsive while it works.
+ 10. **Build (AC-8).** `npm test`, `npm run lint` and `npm run build` are the release gate.
+diff --git a/src/components/QuestionForm.module.css b/src/components/QuestionForm.module.css
+index 1f44420..8e966b5 100644
+--- a/src/components/QuestionForm.module.css
++++ b/src/components/QuestionForm.module.css
+@@ -30,7 +30,7 @@
+ }
+ 
+ .error {
+-  color: #b00020;
++  color: var(--danger);
+   font-size: 0.875rem;
+ }
+ 
+diff --git a/src/components/RunChart.module.css b/src/components/RunChart.module.css
+index 1fdd493..260e0b0 100644
+--- a/src/components/RunChart.module.css
++++ b/src/components/RunChart.module.css
+@@ -1,15 +1,15 @@
+ .figure { margin: 0; }
+ .svg { width: 100%; height: auto; touch-action: none; }
+-.empty { color: #555; }
+-.axis { stroke: #7a8aa0; stroke-width: 1; }
+-.tick { font-size: 10px; fill: #3d4b5f; }
++.empty { color: var(--text-muted); }
++.axis { stroke: var(--text-muted); stroke-width: 1; }
++.tick { font-size: 10px; fill: var(--text-muted); }
+ .hit { fill: transparent; }
+-.bar { fill: #1f5fa8; }
+-.grey .bar { fill: #b9c2cf; }
+-.strike { stroke: #5b6675; stroke-width: 1.5; }
++.bar { fill: var(--chart-accent); }
++.grey .bar { fill: var(--chart-muted-2); }
++.strike { stroke: var(--text-muted); stroke-width: 1.5; }
+ .week { cursor: pointer; }
+-.week:focus-visible, .handle:focus-visible { outline: 3px solid #0b2e57; outline-offset: 1px; }
++.week:focus-visible, .handle:focus-visible { outline: 3px solid var(--text); outline-offset: 1px; }
+ .handle { cursor: ew-resize; }
+-.handleLine { stroke: #0b2e57; stroke-width: 2; }
+-.handleGrip { fill: #0b2e57; }
+-.caption { font-size: 0.875rem; color: #3d4b5f; margin: 0.25rem 0 0.5rem; }
++.handleLine { stroke: var(--text); stroke-width: 2; }
++.handleGrip { fill: var(--text); }
++.caption { font-size: 0.875rem; color: var(--text-muted); margin: 0.25rem 0 0.5rem; }
+diff --git a/src/components/WeeklyTable.module.css b/src/components/WeeklyTable.module.css
+index f5b0a76..b8df7f1 100644
+--- a/src/components/WeeklyTable.module.css
++++ b/src/components/WeeklyTable.module.css
+@@ -18,11 +18,11 @@
+ }
+ 
+ .input[aria-invalid='true'] {
+-  border: 2px solid #b00020;
++  border: 2px solid var(--danger);
+ }
+ 
+ .error {
+-  color: #b00020;
++  color: var(--danger);
+   margin-left: 0.5rem;
+ }
+ 
+diff --git a/src/styles/theme.css b/src/styles/theme.css
+index fbd0faa..9d26c5f 100644
+--- a/src/styles/theme.css
++++ b/src/styles/theme.css
+@@ -6,6 +6,7 @@
+   --text-muted: #52606d;
+   --border: #d3d9df;
+   --focus: #0b5cad;
++  --danger: #b00020;
+   /* One colour family (blue): strong accent for the recommended 85%, muted tints for the rest. */
+   --chart-accent: #0b5cad;
+   --chart-muted-1: #8fb4dc;
+@@ -23,6 +24,7 @@
+     --text-muted: #a7b2bd;
+     --border: #3a4551;
+     --focus: #7db8f2;
++    --danger: #ff8a95;
+     --chart-accent: #6ab0f3;
+     --chart-muted-1: #3f6e9c;
+     --chart-muted-2: #2f526f;

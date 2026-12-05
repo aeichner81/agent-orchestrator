@@ -1,0 +1,171 @@
+diff --git a/src/components/ResultsPanel.test.tsx b/src/components/ResultsPanel.test.tsx
+index f1ed408..3bb03f4 100644
+--- a/src/components/ResultsPanel.test.tsx
++++ b/src/components/ResultsPanel.test.tsx
+@@ -2,15 +2,27 @@
+ import { render, screen, within } from '@testing-library/react';
+ import { expect, it } from 'vitest';
+ import { healthChecks } from '../engine/health.js';
+-import { simulateA, simulateB } from '../engine/simulate.js';
++import { simulateA, simulateB, weeksToDate } from '../engine/simulate.js';
++import { formatDate } from './format.js';
+ import { ResultsPanel } from './ResultsPanel.js';
+ 
+ const START = '2027-01-04';
++const TARGET = '2027-02-15';
+ const steady = [5, 5, 5, 5, 5, 5, 5, 5, 5, 5];
+ const varied = [3, 7, 4, 5, 6, 3, 5, 7, 4, 6];
+ 
++// Fixed-seed result fixtures.
+ const resultA = simulateA({ sample: steady, startDate: START, seed: 1, remaining: 50, runs: 500 });
+-const resultB = simulateB({ sample: varied, startDate: START, seed: 1, targetDate: '2027-02-15', runs: 2000 });
++const resultB = simulateB({ sample: varied, startDate: START, seed: 1, targetDate: TARGET, runs: 2000 });
++const resultVariedA = simulateA({ sample: varied, startDate: START, seed: 7, remaining: 60, runs: 2000 });
++
++/** Sum of the "Runs" column (second cell) of a histogram data table. */
++function sumRuns(data: HTMLElement): number {
++  return Array.from(data.querySelectorAll('tbody tr')).reduce(
++    (sum, tr) => sum + Number(tr.querySelectorAll('td')[1]!.textContent),
++    0,
++  );
++}
+ 
+ it('shows the A sentence, percentile table, histogram and data table (AC-15, AC-28)', () => {
+   render(<ResultsPanel result={resultA} startDate={START} warnings={[]} />);
+@@ -25,8 +37,29 @@ it('shows the A sentence, percentile table, histogram and data table (AC-15, AC-
+   expect(screen.getByRole('table', { name: 'Histogram of completion dates: data' })).toBeTruthy();
+ });
+ 
++it('A percentile table shows the engine dates for 50/70/85/95 (AC-15)', () => {
++  render(<ResultsPanel result={resultVariedA} startDate={START} warnings={[]} />);
++  const table = screen.getByRole('table', { name: 'Completion date by confidence' });
++  const texts = Array.from(table.querySelectorAll('tbody tr')).map((tr) => tr.textContent);
++  expect(texts).toEqual(resultVariedA.rows.map((r) => `${r.percentile}%${formatDate(r.value.date!)}`));
++});
++
++it('the A sentence date counts from the start date the forecast was run with (AC-15)', () => {
++  const feb = simulateA({ sample: steady, startDate: '2027-02-01', seed: 1, remaining: 50, runs: 500 });
++  render(<ResultsPanel result={feb} startDate="2027-02-01" warnings={[]} />);
++  expect(screen.getByText(/We're 85% confident of finishing by/).textContent).toBe(
++    "We're 85% confident of finishing by 12 April 2027.",
++  );
++});
++
++it('A histogram data table accounts for every run (AC-28)', () => {
++  render(<ResultsPanel result={resultVariedA} startDate={START} warnings={[]} />);
++  const data = screen.getByRole('table', { name: 'Histogram of completion dates: data' });
++  expect(sumRuns(data)).toBe(resultVariedA.results.length);
++});
++
+ it('highlights only the 85% bar and row (AC-30)', () => {
+-  render(<ResultsPanel result={resultB} startDate={START} targetDate="2027-02-15" warnings={[]} />);
++  render(<ResultsPanel result={resultB} startDate={START} targetDate={TARGET} warnings={[]} />);
+   expect(screen.getAllByTestId('bar-marker')).toHaveLength(1);
+   expect(screen.getAllByTestId('bar').length).toBeGreaterThan(0);
+   const rows = screen.getAllByRole('row').filter((r) => r.getAttribute('data-highlight') === 'true');
+@@ -34,8 +67,18 @@ it('highlights only the 85% bar and row (AC-30)', () => {
+   expect(rows[0]!.textContent).toContain('85%');
+ });
+ 
++it('marker bar uses a different style from the muted bars (AC-30)', () => {
++  render(<ResultsPanel result={resultB} startDate={START} targetDate={TARGET} warnings={[]} />);
++  const marker = screen.getByTestId('bar-marker');
++  const bars = screen.getAllByTestId('bar');
++  const mutedClasses = new Set(bars.map((b) => b.getAttribute('class')));
++  expect(mutedClasses.size).toBe(1);
++  expect(marker.getAttribute('class')).not.toBeNull();
++  expect(marker.getAttribute('class')).not.toBe(bars[0]!.getAttribute('class'));
++});
++
+ it('reads B as at least N items (AC-16)', () => {
+-  render(<ResultsPanel result={resultB} startDate={START} targetDate="2027-02-15" warnings={[]} />);
++  render(<ResultsPanel result={resultB} startDate={START} targetDate={TARGET} warnings={[]} />);
+   const at85 = resultB.rows.find((r) => r.percentile === 85)!.value;
+   expect(screen.getByText(`at least ${at85} items`)).toBeTruthy();
+   expect(screen.getAllByText(/^At least \d+ items$/)).toHaveLength(4);
+@@ -43,17 +86,48 @@ it('reads B as at least N items (AC-16)', () => {
+   expect(screen.getByRole('table', { name: 'Histogram of items completed: data' })).toBeTruthy();
+ });
+ 
++it('B sentence gives the at-least count by the target date (AC-16)', () => {
++  render(<ResultsPanel result={resultB} startDate={START} targetDate={TARGET} warnings={[]} />);
++  const at85 = resultB.rows.find((r) => r.percentile === 85)!.value;
++  expect(screen.getByText(/We're 85% confident of completing/).textContent).toBe(
++    `We're 85% confident of completing at least ${at85} items by 15 February 2027.`,
++  );
++});
++
++it('B percentile table rows match the engine values (AC-16)', () => {
++  render(<ResultsPanel result={resultB} startDate={START} targetDate={TARGET} warnings={[]} />);
++  const table = screen.getByRole('table', { name: 'Items completed by confidence' });
++  const texts = Array.from(table.querySelectorAll('tbody tr')).map((tr) => tr.textContent);
++  expect(texts).toEqual(resultB.rows.map((r) => `${r.percentile}%At least ${r.value} items`));
++});
++
++it('B histogram data table accounts for every run (AC-28)', () => {
++  render(<ResultsPanel result={resultB} startDate={START} targetDate={TARGET} warnings={[]} />);
++  const data = screen.getByRole('table', { name: 'Histogram of items completed: data' });
++  expect(sumRuns(data)).toBe(resultB.results.length);
++});
++
+ it('shows the more than 1,000 weeks message', () => {
+   const capped = simulateA({ sample: [0, 0, 0, 1], startDate: START, seed: 1, remaining: 5000, runs: 50 });
+   render(<ResultsPanel result={capped} startDate={START} warnings={[]} />);
+   expect(screen.getAllByText(/more than 1,000 weeks/i).length).toBeGreaterThan(0);
+ });
+ 
+-it('shows the less than a week away message', () => {
++it('says more than 1,000 weeks in the sentence and every table row when 85% is not reachable', () => {
++  const capped = simulateA({ sample: [0, 0, 0, 1], startDate: START, seed: 1, remaining: 5000, runs: 50 });
++  render(<ResultsPanel result={capped} startDate={START} warnings={[]} />);
++  expect(screen.getByText(/We can't give an 85% date/).textContent).toContain('more than 1,000 weeks');
++  const table = screen.getByRole('table', { name: 'Completion date by confidence' });
++  const cells = Array.from(table.querySelectorAll('tbody td')).map((td) => td.textContent);
++  expect(cells).toEqual(['More than 1,000 weeks', 'More than 1,000 weeks', 'More than 1,000 weeks', 'More than 1,000 weeks']);
++});
++
++it('shows the less than a week away message with no chart or table of results', () => {
+   const soon = simulateB({ sample: varied, startDate: START, seed: 1, targetDate: '2027-01-08', runs: 50 });
+-  render(<ResultsPanel result={soon} startDate={START} warnings={[]} />);
++  render(<ResultsPanel result={soon} startDate={START} targetDate="2027-01-08" warnings={[]} />);
+   expect(screen.getByText(/less than a week away/)).toBeTruthy();
+   expect(screen.queryByRole('img')).toBeNull();
++  expect(screen.queryByRole('table')).toBeNull();
+ });
+ 
+ it('shows the no-forecast message', () => {
+@@ -78,3 +152,34 @@ it('shows process change, zero weeks and large backlog warnings (AC-20, AC-21, A
+   expect(screen.getByText(/Many weeks with nothing finished/)).toBeTruthy();
+   expect(screen.getByText(/Very large backlog/)).toBeTruthy();
+ });
++
++it('shows the process-change warning while the forecast is still shown (AC-20)', () => {
++  const sample = [3, 3, 3, 3, 3, 8, 8, 8, 8, 8];
++  const warnings = healthChecks({ sample, remainingHigh: 20 });
++  const result = simulateA({ sample, startDate: START, seed: 4, remaining: 20, runs: 300 });
++  render(<ResultsPanel result={result} startDate={START} warnings={warnings} />);
++  expect(screen.getByText(/process may have changed/)).toBeTruthy();
++  expect(screen.getByText(/We're 85% confident of finishing by/)).toBeTruthy();
++});
++
++it('large backlog follows METHOD.md: remaining above 3 × total finished in the sample (AC-22)', () => {
++  // varied sums to 50, so the limit is 150.
++  const codes = (remainingHigh: number) => healthChecks({ sample: varied, remainingHigh }).map((w) => w.code);
++  expect(codes(150)).not.toContain('large-backlog');
++  expect(codes(151)).toContain('large-backlog');
++});
++
++it('warnings are gentle and never replace the forecast (AC-22)', () => {
++  const warnings = healthChecks({ sample: varied, remainingHigh: 500 });
++  render(<ResultsPanel result={resultVariedA} startDate={START} warnings={warnings} />);
++  expect(screen.getByText(/Very large backlog/)).toBeTruthy();
++  expect(screen.getByText(/The forecast still ran/)).toBeTruthy();
++  expect(screen.getByText(/We're 85% confident of finishing by/)).toBeTruthy();
++  expect(screen.getByRole('img', { name: 'Histogram of completion dates' })).toBeTruthy();
++});
++
++it('shows no warnings box when the history is healthy (AC-20, AC-21, AC-22)', () => {
++  const warnings = healthChecks({ sample: steady, remainingHigh: 50 });
++  render(<ResultsPanel result={resultA} startDate={START} warnings={warnings} />);
++  expect(screen.queryByText('Things to keep in mind')).toBeNull();
++});

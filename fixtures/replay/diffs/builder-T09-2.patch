@@ -1,0 +1,105 @@
+diff --git a/src/styles/theme.test.ts b/src/styles/theme.test.ts
+index d613a46..ad6b775 100644
+--- a/src/styles/theme.test.ts
++++ b/src/styles/theme.test.ts
+@@ -22,9 +22,13 @@ function blockAfter(source: string, marker: string): string {
+   throw new Error(`unclosed block after: ${marker}`);
+ }
+ 
+-function vars(block: string): Record<string, string> {
+-  const out: Record<string, string> = {};
+-  for (const m of block.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim();
++// `any` values: lookups of missing variables are asserted by the tests themselves.
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Vars = Record<string, any>;
++
++function vars(block: string): Vars {
++  const out: Vars = {};
++  for (const m of block.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) out[m[1] as string] = (m[2] as string).trim();
+   return out;
+ }
+ 
+@@ -44,7 +48,7 @@ function luminance(hex: string): number {
+   const [r, g, b] = rgb(hex).map((v) => {
+     const c = v / 255;
+     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+-  });
++  }) as [number, number, number];
+   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+ }
+ 
+@@ -56,7 +60,7 @@ function contrast(a: string, b: string): number {
+ 
+ /** Hue in degrees (0–360) of a hex colour. */
+ function hue(hex: string): number {
+-  const [r, g, b] = rgb(hex).map((v) => v / 255);
++  const [r, g, b] = rgb(hex).map((v) => v / 255) as [number, number, number];
+   const max = Math.max(r, g, b);
+   const min = Math.min(r, g, b);
+   const d = max - min;
+@@ -68,7 +72,7 @@ function hue(hex: string): number {
+   return (h * 60 + 360) % 360;
+ }
+ 
+-const modes: Record<string, Record<string, string>> = {
++const modes: Record<string, Vars> = {
+   light: lightVars,
+   dark: darkVars,
+   print: printVars,
+@@ -88,17 +92,17 @@ describe('AC-27: light and dark mode are readable', () => {
+   });
+ 
+   it.each(Object.keys(modes))('%s mode: body text meets WCAG AA 4.5:1 on the background', (mode) => {
+-    const v = modes[mode];
++    const v = modes[mode] as Vars;
+     expect(contrast(v['text'], v['bg'])).toBeGreaterThanOrEqual(4.5);
+   });
+ 
+   it.each(Object.keys(modes))('%s mode: muted text meets WCAG AA 4.5:1 on the surface', (mode) => {
+-    const v = modes[mode];
++    const v = modes[mode] as Vars;
+     expect(contrast(v['text-muted'], v['surface'])).toBeGreaterThanOrEqual(4.5);
+   });
+ 
+   it.each(['light', 'dark'])('%s mode: focus ring meets 3:1 against the background', (mode) => {
+-    const v = modes[mode];
++    const v = modes[mode] as Vars;
+     expect(contrast(v['focus'], v['bg'])).toBeGreaterThanOrEqual(3);
+   });
+ });
+@@ -107,7 +111,7 @@ describe('AC-30: charts use one colour family with the 85% highlighted', () => {
+   const chartKeys = ['chart-accent', 'chart-muted-1', 'chart-muted-2', 'chart-muted-3'];
+ 
+   it.each(['light', 'dark'])('%s mode: every chart colour is defined and in the same blue hue family', (mode) => {
+-    const v = modes[mode];
++    const v = modes[mode] as Vars;
+     for (const k of chartKeys) {
+       expect(v[k], `--${k} is defined`).toBeDefined();
+       const h = hue(v[k]);
+@@ -122,7 +126,7 @@ describe('AC-30: charts use one colour family with the 85% highlighted', () => {
+   });
+ 
+   it.each(['light', 'dark'])('%s mode: the accent (recommended 85%%) is the strongest chart colour against the surface', (mode) => {
+-    const v = modes[mode];
++    const v = modes[mode] as Vars;
+     const accent = contrast(v['chart-accent'], v['surface']);
+     for (const k of ['chart-muted-1', 'chart-muted-2', 'chart-muted-3']) {
+       expect(accent, `accent vs --${k}`).toBeGreaterThan(contrast(v[k], v['surface']));
+@@ -130,7 +134,7 @@ describe('AC-30: charts use one colour family with the 85% highlighted', () => {
+   });
+ 
+   it.each(['light', 'dark'])('%s mode: the accent is distinct from the muted tints', (mode) => {
+-    const v = modes[mode];
++    const v = modes[mode] as Vars;
+     const values = [v['chart-accent'], v['chart-muted-1'], v['chart-muted-2'], v['chart-muted-3']];
+     expect(new Set(values.map((x) => x.toLowerCase())).size).toBe(4);
+   });
+@@ -147,7 +151,7 @@ describe('task: calm typography, visible focus, and the visually-hidden class',
+     const bodyBlock = blockAfter(theme, 'body {');
+     const lh = /line-height:\s*([\d.]+)/.exec(bodyBlock);
+     expect(lh).not.toBeNull();
+-    expect(parseFloat(lh![1])).toBeGreaterThanOrEqual(1.5);
++    expect(parseFloat(lh![1] as string)).toBeGreaterThanOrEqual(1.5);
+   });
+ 
+   it('shows a visible focus outline for keyboard users', () => {

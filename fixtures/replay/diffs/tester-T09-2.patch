@@ -1,0 +1,23 @@
+diff --git a/src/styles/theme.test.ts b/src/styles/theme.test.ts
+index ad6b775..3dc5ca8 100644
+--- a/src/styles/theme.test.ts
++++ b/src/styles/theme.test.ts
+@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
+ const read = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), 'utf8');
+ const theme = read('./theme.css');
+ const print = read('./print.css');
++const main = read('../main.tsx');
+ 
+ /** Text inside the first `{ ... }` block that follows `marker` in `source`. */
+ function blockAfter(source: string, marker: string): string {
+@@ -79,6 +80,10 @@ const modes: Record<string, Vars> = {
+ };
+ 
+ describe('AC-27: light and dark mode are readable', () => {
++  it('the app loads theme.css, so the tokens apply to the rendered page', () => {
++    expect(main).toMatch(/import\s+['"]\.\/styles\/theme\.css['"]/);
++  });
++
+   it('declares both colour schemes, following prefers-color-scheme', () => {
+     expect(theme).toMatch(/color-scheme:\s*light dark/);
+     expect(theme).toContain('@media (prefers-color-scheme: dark)');

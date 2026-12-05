@@ -1,0 +1,371 @@
+diff --git a/docs/DECISIONS.md b/docs/DECISIONS.md
+index c45e32e..63696c7 100644
+--- a/docs/DECISIONS.md
++++ b/docs/DECISIONS.md
+@@ -8,3 +8,8 @@ Operator's answers from the plan.
+ 4. **Date parsing (AC-4, AC-9).** Default format DD/MM/YYYY; the user can pick DD/MM/YYYY, MM/DD/YYYY or ISO.
+ 6. **Theme (AC-27, AC-30).** Light/dark follows `prefers-color-scheme` only; no manual toggle (none in the spec). Charts use one blue family: `--chart-accent` for the recommended 85%, `--chart-muted-1..3` for the rest. Print styles hide buttons and form controls (AC-25).
+ 5. **Bad input rows.** Each CSV row is one completed item; rows are counted per week. Rows with an empty or unreadable date are skipped; the preview shows how many and which. They don't block the forecast. If no row has a readable date, there is no forecast, only a message saying why. In the weekly table only whole numbers ≥ 0 are accepted; anything else is flagged next to the cell and must be fixed.
++
++7. **Accessibility audit (AC-29).** `src/App.test.tsx` walks every input tab and asserts each input, select, textarea and button has an accessible name (aria-label, aria-labelledby, label or text) and that none has a positive or negative tabindex, so all controls are reachable in natural tab order. Sliders and tabs use native or ARIA roles already covered by component tests.
++8. **Contrast (AC-27).** `src/styles/theme.test.ts` checks WCAG ratios in light and dark: body and muted text at least 4.5:1, focus ring and chart accent at least 3:1. Component stylesheets must not hard-code colours (checked in `theme.test.ts`): they use tokens only. Added a `--danger` token (light `#b00020`, dark `#ff8a95`) for errors, and the run chart uses `--text-muted`, `--text`, `--chart-accent` and `--chart-muted-2`, so charts and errors follow the dark theme.
++9. **Performance (AC-7).** Simulation runs in a Web Worker (`src/worker/`), so the UI thread only posts a job and renders the result. A test runs 10,000 runs of Question A in-process and asserts it takes under 1 second (a warm second run, after one warm-up). On the dev machine it is a small fraction of that. Because it runs off the main thread, typing and scrolling stay responsive while it works.
++10. **Build (AC-8).** `npm test`, `npm run lint` and `npm run build` are the release gate.
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index 8471d41..d327ef7 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -280,3 +280,162 @@ describe('App', () => {
+     expect(screen.getByRole('button', { name: 'Print' })).toBeTruthy();
+   });
+ });
++
++/** Accessible name from aria-label, aria-labelledby, a <label>, or (for buttons) text content. */
++function nameOf(el: Element): string {
++  const aria = el.getAttribute('aria-label')?.trim();
++  if (aria) return aria;
++  const by = el.getAttribute('aria-labelledby');
++  if (by) {
++    const t = by
++      .split(/\s+/)
++      .map((id) => document.getElementById(id)?.textContent ?? '')
++      .join(' ')
++      .trim();
++    if (t) return t;
++  }
++  const labels = (el as HTMLInputElement).labels;
++  if (labels && labels.length > 0) {
++    const t = Array.from(labels)
++      .map((l) => l.textContent ?? '')
++      .join(' ')
++      .trim();
++    if (t) return t;
++  }
++  if (el.tagName === 'BUTTON') return (el.textContent ?? '').trim();
++  return '';
++}
++
++describe('accessibility (AC-29)', () => {
++  // Native controls plus the ARIA widgets built from divs and spans (window sliders, run chart weeks, tabs).
++  const CONTROL_SELECTOR = 'input, select, textarea, button, [role="slider"], [role="button"], [role="tab"]';
++  const audit = () => {
++    const controls = Array.from(document.querySelectorAll(CONTROL_SELECTOR));
++    expect(controls.length).toBeGreaterThan(5);
++    const unnamed = controls.filter((c) => !nameOf(c)).map((c) => c.outerHTML.slice(0, 120));
++    expect(unnamed).toEqual([]);
++    // Keyboard reachable: no positive or negative tabindex on controls.
++    const bad = controls.filter((c) => c.getAttribute('tabindex') !== null && c.getAttribute('tabindex') !== '0');
++    expect(bad).toEqual([]);
++  };
++
++  it('the run chart sliders and week toggles are included in the audit and are named (AC-29, AC-13, AC-14)', async () => {
++    const { runner, jobs, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await waitFor(() => expect(lastSample(jobs)).toEqual(STEADY));
++    await settle();
++    await sentence();
++    const widgets = Array.from(document.querySelectorAll('[role="slider"], [role="button"][data-testid^="week-"]'));
++    expect(widgets.length).toBe(STEADY.length + 2);
++    expect(widgets.filter((w) => !nameOf(w))).toEqual([]);
++    audit();
++  });
++
++  it('every control has an accessible name, across every input tab', async () => {
++    const { runner, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await settle();
++    await sentence();
++    audit();
++    fireEvent.click(screen.getByRole('tab', { name: 'CSV' }));
++    fireEvent.change(screen.getByLabelText('Paste CSV text'), { target: { value: 'Completed\n05/01/2026\nbad' } });
++    audit();
++    for (const t of screen.getAllByRole('tab')) {
++      fireEvent.click(t);
++      audit();
++    }
++  });
++
++  it('every control stays named after saving a scenario and opening the weekly table (AC-29, AC-26)', async () => {
++    localStorage.clear();
++    const { runner, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await settle();
++    await sentence();
++    fireEvent.change(screen.getByLabelText('Scenario name'), { target: { value: 'Steady' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Save current scenario' }));
++    audit();
++    fireEvent.click(screen.getByRole('tab', { name: 'Weekly table' }));
++    audit();
++    localStorage.clear();
++  });
++
++  it('every input has a visible or visually hidden label that is not empty (AC-29)', async () => {
++    const { runner, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await settle();
++    await sentence();
++    const inputs = Array.from(document.querySelectorAll('input, select, textarea'));
++    expect(inputs.length).toBeGreaterThan(3);
++    const missing = inputs.filter((el) => !nameOf(el)).map((el) => el.outerHTML.slice(0, 120));
++    expect(missing).toEqual([]);
++  });
++
++  it('the run chart weeks are keyboard operable: Enter excludes and Space includes (AC-29, AC-14)', async () => {
++    const { runner, jobs, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await waitFor(() => expect(lastSample(jobs)).toEqual(STEADY));
++    await settle();
++    await sentence();
++    const week = screen.getByTestId('week-3');
++    expect(week.getAttribute('role')).toBe('button');
++    expect(week.getAttribute('tabindex')).toBe('0');
++    fireEvent.keyDown(week, { key: 'Enter' });
++    await waitFor(() => expect(lastSample(jobs)).toEqual(expectedSample(STEADY, 0, 19, [3])));
++    fireEvent.keyDown(week, { key: ' ' });
++    await waitFor(() => expect(lastSample(jobs)).toEqual(STEADY));
++    await settle();
++  });
++
++  it('the week toggles and tabs are all keyboard reachable (tabindex 0, or a native button) (AC-29)', async () => {
++    const { runner, jobs, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await waitFor(() => expect(lastSample(jobs)).toEqual(STEADY));
++    await settle();
++    await sentence();
++    const weeks = Array.from(document.querySelectorAll('[data-testid^="week-"]'));
++    expect(weeks.length).toBe(STEADY.length);
++    const unreachable = weeks.filter((w) => w.getAttribute('tabindex') !== '0').map((w) => w.getAttribute('data-testid'));
++    expect(unreachable).toEqual([]);
++    for (const t of screen.getAllByRole('tab')) expect(t.tagName).toBe('BUTTON');
++  });
++});
++
++describe('responsiveness while the worker runs (AC-7)', () => {
++  it('the UI stays usable while a 10,000-run forecast is still pending', async () => {
++    // A runner that never answers: the forecast stays "running", like a slow worker.
++    const pending: ForecastRunner = { run: () => new Promise(() => {}), dispose: () => {} };
++    render(<App runner={pending} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    expect(await screen.findByText('Running the forecast…')).toBeTruthy();
++    // Other controls still respond while the run is pending.
++    fireEvent.click(screen.getByRole('tab', { name: 'CSV' }));
++    expect(screen.getByRole('tab', { name: 'CSV' }).getAttribute('aria-selected')).toBe('true');
++    fireEvent.change(screen.getByLabelText('Seed'), { target: { value: '9' } });
++    expect((screen.getByLabelText('Seed') as HTMLInputElement).value).toBe('9');
++    expect(screen.getByText('Running the forecast…')).toBeTruthy();
++  });
++});
++
++describe('performance (AC-7)', () => {
++  it('10,000 runs finish well under a second in the engine', () => {
++    const run = () =>
++      handleRequest({
++        id: 1,
++        question: 'A',
++        input: { sample: ROLLER, remaining: 60, startDate: TODAY, seed: 7, runs: 10000 },
++      });
++    run();
++    const t0 = performance.now();
++    const res = run();
++    const ms = performance.now() - t0;
++    expect(res.ok).toBe(true);
++    expect(ms).toBeLessThan(1000);
++  });
++});
+diff --git a/src/App.tsx b/src/App.tsx
+index 346bbad..8dfe5de 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -86,7 +86,6 @@ export function App({ runner, today }: AppProps = {}) {
+       active = false;
+     };
+     // Runs once on start.
+-    // eslint-disable-next-line react-hooks/exhaustive-deps
+   }, []);
+ 
+   // Keep the hash in step with the scenario.
+diff --git a/src/components/QuestionForm.module.css b/src/components/QuestionForm.module.css
+index 1f44420..8e966b5 100644
+--- a/src/components/QuestionForm.module.css
++++ b/src/components/QuestionForm.module.css
+@@ -30,7 +30,7 @@
+ }
+ 
+ .error {
+-  color: #b00020;
++  color: var(--danger);
+   font-size: 0.875rem;
+ }
+ 
+diff --git a/src/components/ResultsPanel.test.tsx b/src/components/ResultsPanel.test.tsx
+index 3bb03f4..f528261 100644
+--- a/src/components/ResultsPanel.test.tsx
++++ b/src/components/ResultsPanel.test.tsx
+@@ -2,7 +2,7 @@
+ import { render, screen, within } from '@testing-library/react';
+ import { expect, it } from 'vitest';
+ import { healthChecks } from '../engine/health.js';
+-import { simulateA, simulateB, weeksToDate } from '../engine/simulate.js';
++import { simulateA, simulateB } from '../engine/simulate.js';
+ import { formatDate } from './format.js';
+ import { ResultsPanel } from './ResultsPanel.js';
+ 
+diff --git a/src/components/RunChart.module.css b/src/components/RunChart.module.css
+index 1fdd493..260e0b0 100644
+--- a/src/components/RunChart.module.css
++++ b/src/components/RunChart.module.css
+@@ -1,15 +1,15 @@
+ .figure { margin: 0; }
+ .svg { width: 100%; height: auto; touch-action: none; }
+-.empty { color: #555; }
+-.axis { stroke: #7a8aa0; stroke-width: 1; }
+-.tick { font-size: 10px; fill: #3d4b5f; }
++.empty { color: var(--text-muted); }
++.axis { stroke: var(--text-muted); stroke-width: 1; }
++.tick { font-size: 10px; fill: var(--text-muted); }
+ .hit { fill: transparent; }
+-.bar { fill: #1f5fa8; }
+-.grey .bar { fill: #b9c2cf; }
+-.strike { stroke: #5b6675; stroke-width: 1.5; }
++.bar { fill: var(--chart-accent); }
++.grey .bar { fill: var(--chart-muted-2); }
++.strike { stroke: var(--text-muted); stroke-width: 1.5; }
+ .week { cursor: pointer; }
+-.week:focus-visible, .handle:focus-visible { outline: 3px solid #0b2e57; outline-offset: 1px; }
++.week:focus-visible, .handle:focus-visible { outline: 3px solid var(--text); outline-offset: 1px; }
+ .handle { cursor: ew-resize; }
+-.handleLine { stroke: #0b2e57; stroke-width: 2; }
+-.handleGrip { fill: #0b2e57; }
+-.caption { font-size: 0.875rem; color: #3d4b5f; margin: 0.25rem 0 0.5rem; }
++.handleLine { stroke: var(--text); stroke-width: 2; }
++.handleGrip { fill: var(--text); }
++.caption { font-size: 0.875rem; color: var(--text-muted); margin: 0.25rem 0 0.5rem; }
+diff --git a/src/components/RunChart.test.tsx b/src/components/RunChart.test.tsx
+index d6651fc..c95116c 100644
+--- a/src/components/RunChart.test.tsx
++++ b/src/components/RunChart.test.tsx
+@@ -228,13 +228,21 @@ it('keyboard End, Home and ArrowDown work on the handles without crossing (AC-29
+ 
+ // AC-30: the chart uses a single colour family (blues, plus neutral greys).
+ it('uses one blue colour family in the chart styles (AC-30)', () => {
++  // The stylesheet uses theme tokens only (see theme.test.ts), so resolve each var(--token) to its light value.
+   const css = readStyles();
+-  const hexes = [...css.matchAll(/#([0-9a-fA-F]{6})(?![0-9a-fA-F])/g)].map((m) => m[1]!);
+-  expect(hexes.length).toBeGreaterThan(0);
+-  for (const hex of hexes) {
+-    const hue = hueOf(hex);
+-    if (Number.isNaN(hue)) continue;
+-    expect(hue, `#${hex} hue`).toBeGreaterThanOrEqual(200);
+-    expect(hue, `#${hex} hue`).toBeLessThanOrEqual(230);
++  const theme = readFileSync(resolve(process.cwd(), 'src/styles/theme.css'), 'utf8');
++  const rootBlock = /:root\s*\{([^}]*)\}/.exec(theme)![1]!;
++  const tokens = new Map<string, string>();
++  for (const m of rootBlock.matchAll(/--([\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\b/g)) tokens.set(m[1]!, m[2]!.slice(1));
++  const used = [...css.matchAll(/var\(--([\w-]+)\)/g)].map((m) => m[1]!);
++  expect(used).toContain('chart-accent');
++  expect(used).toContain('chart-muted-2');
++  for (const name of used) {
++    const hex = tokens.get(name);
++    expect(hex, `--${name} is defined as a hex colour`).toBeDefined();
++    const hue = hueOf(hex!);
++    if (Number.isNaN(hue)) continue; // neutral text and grid greys
++    expect(hue, `--${name} (#${hex}) hue`).toBeGreaterThanOrEqual(200);
++    expect(hue, `--${name} (#${hex}) hue`).toBeLessThanOrEqual(230);
+   }
+ });
+diff --git a/src/components/WeeklyTable.module.css b/src/components/WeeklyTable.module.css
+index f5b0a76..b8df7f1 100644
+--- a/src/components/WeeklyTable.module.css
++++ b/src/components/WeeklyTable.module.css
+@@ -18,11 +18,11 @@
+ }
+ 
+ .input[aria-invalid='true'] {
+-  border: 2px solid #b00020;
++  border: 2px solid var(--danger);
+ }
+ 
+ .error {
+-  color: #b00020;
++  color: var(--danger);
+   margin-left: 0.5rem;
+ }
+ 
+diff --git a/src/data/csv.ts b/src/data/csv.ts
+index a6a2b3f..b7183a2 100644
+--- a/src/data/csv.ts
++++ b/src/data/csv.ts
+@@ -23,7 +23,8 @@ export function parseCsv(text: string): ParsedCsv {
+   let line = 1;
+   let start: number | null = null;
+   const starts: number[] = [];
+-  const src = text.replace(/^﻿/, '');
++  // eslint-disable-next-line no-irregular-whitespace
++  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text; //﻿/, '');
+   const endRow = () => {
+     row.push(field);
+     field = '';
+diff --git a/src/styles/theme.css b/src/styles/theme.css
+index fbd0faa..9d26c5f 100644
+--- a/src/styles/theme.css
++++ b/src/styles/theme.css
+@@ -6,6 +6,7 @@
+   --text-muted: #52606d;
+   --border: #d3d9df;
+   --focus: #0b5cad;
++  --danger: #b00020;
+   /* One colour family (blue): strong accent for the recommended 85%, muted tints for the rest. */
+   --chart-accent: #0b5cad;
+   --chart-muted-1: #8fb4dc;
+@@ -23,6 +24,7 @@
+     --text-muted: #a7b2bd;
+     --border: #3a4551;
+     --focus: #7db8f2;
++    --danger: #ff8a95;
+     --chart-accent: #6ab0f3;
+     --chart-muted-1: #3f6e9c;
+     --chart-muted-2: #2f526f;
+diff --git a/src/styles/theme.test.ts b/src/styles/theme.test.ts
+index c860444..714ae9a 100644
+--- a/src/styles/theme.test.ts
++++ b/src/styles/theme.test.ts
+@@ -1,4 +1,5 @@
+-import { readFileSync } from 'node:fs';
++import { readdirSync, readFileSync } from 'node:fs';
++import { join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { describe, expect, it } from 'vitest';
+ 
+@@ -174,3 +175,26 @@ describe('task: calm typography, visible focus, and the visually-hidden class',
+     expect(hidden).not.toMatch(/display:\s*none/);
+   });
+ });
++
++describe('AC-27: component styles follow light and dark mode', () => {
++  // Component CSS must take its colours from the theme tokens (var(--...)), so the dark
++  // theme applies. A hard-coded hex or rgb() value stays the same in dark mode.
++  const stylesDir = fileURLToPath(new URL('..', import.meta.url));
++  const componentsDir = join(stylesDir, 'components');
++  const moduleFiles = [
++    ...readdirSync(componentsDir).filter((f) => f.endsWith('.module.css')).map((f) => join(componentsDir, f)),
++    join(stylesDir, 'App.module.css'),
++  ];
++
++  it('finds the component stylesheets to check', () => {
++    expect(moduleFiles.length).toBeGreaterThan(5);
++  });
++
++  it.each(moduleFiles.map((f) => [f.slice(stylesDir.length)]))('%s takes its colours from theme tokens', (name) => {
++    const file = join(stylesDir, name as string);
++    // A var() fallback such as var(--danger, #b3261e) is a token, so it is removed before the check.
++    const css = readFileSync(file, 'utf8').replace(/var\([^()]*\)/g, '');
++    const literals = css.match(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/g) ?? [];
++    expect(literals, `hard-coded colours in ${name}`).toEqual([]);
++  });
++});

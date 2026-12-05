@@ -1,0 +1,249 @@
+diff --git a/src/components/DemoPicker.test.tsx b/src/components/DemoPicker.test.tsx
+new file mode 100644
+index 0000000..ca14abb
+--- /dev/null
++++ b/src/components/DemoPicker.test.tsx
+@@ -0,0 +1,20 @@
++// @vitest-environment jsdom
++import { describe, it, expect, vi, afterEach } from 'vitest';
++import { render, screen, fireEvent, cleanup } from '@testing-library/react';
++import { DemoPicker } from './DemoPicker.js';
++import { DEMO_DATASETS } from '../data/demos.js';
++
++afterEach(cleanup);
++
++describe('DemoPicker', () => {
++  it('loads each of the three demos', () => {
++    const onLoad = vi.fn();
++    render(<DemoPicker onLoad={onLoad} />);
++    expect(screen.getAllByRole('button')).toHaveLength(3);
++    for (const d of DEMO_DATASETS) {
++      fireEvent.click(screen.getByRole('button', { name: `Load ${d.name}` }));
++      expect(onLoad).toHaveBeenLastCalledWith(d);
++    }
++    expect(onLoad).toHaveBeenCalledTimes(3);
++  });
++});
+diff --git a/src/components/DemoPicker.tsx b/src/components/DemoPicker.tsx
+new file mode 100644
+index 0000000..3b67e59
+--- /dev/null
++++ b/src/components/DemoPicker.tsx
+@@ -0,0 +1,26 @@
++import { useId } from 'react';
++import { DEMO_DATASETS, type DemoDataset } from '../data/demos.js';
++
++export interface DemoPickerProps {
++  onLoad: (demo: DemoDataset) => void;
++}
++
++/** Lists the three fictional demos; each has its own load button. */
++export function DemoPicker({ onLoad }: DemoPickerProps) {
++  const headingId = useId();
++  return (
++    <section aria-labelledby={headingId}>
++      <h3 id={headingId}>Demo data</h3>
++      <ul>
++        {DEMO_DATASETS.map((d) => (
++          <li key={d.id}>
++            <button type="button" onClick={() => onLoad(d)} aria-describedby={`${headingId}-${d.id}`}>
++              Load {d.name}
++            </button>{' '}
++            <span id={`${headingId}-${d.id}`}>{d.description}</span>
++          </li>
++        ))}
++      </ul>
++    </section>
++  );
++}
+diff --git a/src/components/WeeklyTable.module.css b/src/components/WeeklyTable.module.css
+new file mode 100644
+index 0000000..f5b0a76
+--- /dev/null
++++ b/src/components/WeeklyTable.module.css
+@@ -0,0 +1,34 @@
++.form {
++  display: grid;
++  gap: 0.75rem;
++}
++
++.table {
++  border-collapse: collapse;
++}
++
++.table th,
++.table td {
++  padding: 0.25rem 0.5rem;
++  text-align: left;
++}
++
++.input {
++  width: 5rem;
++}
++
++.input[aria-invalid='true'] {
++  border: 2px solid #b00020;
++}
++
++.error {
++  color: #b00020;
++  margin-left: 0.5rem;
++}
++
++.actions {
++  display: flex;
++  gap: 0.5rem;
++  align-items: center;
++  flex-wrap: wrap;
++}
+diff --git a/src/components/WeeklyTable.test.tsx b/src/components/WeeklyTable.test.tsx
+new file mode 100644
+index 0000000..d97ad3f
+--- /dev/null
++++ b/src/components/WeeklyTable.test.tsx
+@@ -0,0 +1,42 @@
++// @vitest-environment jsdom
++import { describe, it, expect, vi, afterEach } from 'vitest';
++import { render, screen, fireEvent, cleanup } from '@testing-library/react';
++import { WeeklyTable } from './WeeklyTable.js';
++
++afterEach(cleanup);
++
++describe('WeeklyTable', () => {
++  it('labels every input and applies typed counts', () => {
++    const onApply = vi.fn();
++    render(<WeeklyTable weeks={[1, 2]} onApply={onApply} />);
++    fireEvent.change(screen.getByLabelText('Items finished in week 2'), { target: { value: '9' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Apply counts' }));
++    expect(onApply).toHaveBeenCalledWith([1, 9]);
++  });
++
++  it('adds and removes weeks', () => {
++    const onApply = vi.fn();
++    render(<WeeklyTable weeks={[1, 2]} onApply={onApply} />);
++    fireEvent.click(screen.getByRole('button', { name: 'Add week' }));
++    fireEvent.change(screen.getByLabelText('Items finished in week 3'), { target: { value: '4' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Remove week 1' }));
++    fireEvent.click(screen.getByRole('button', { name: 'Apply counts' }));
++    expect(onApply).toHaveBeenCalledWith([2, 4]);
++  });
++
++  it.each(['-1', '2.5', 'abc', ''])('flags %j and blocks applying', (bad) => {
++    const onApply = vi.fn();
++    render(<WeeklyTable weeks={[1, 2]} onApply={onApply} />);
++    const input = screen.getByLabelText('Items finished in week 1');
++    fireEvent.change(input, { target: { value: bad } });
++    expect(input.getAttribute('aria-invalid')).toBe('true');
++    expect(screen.getAllByRole('alert')).toHaveLength(1);
++    const apply = screen.getByRole('button', { name: 'Apply counts' }) as HTMLButtonElement;
++    expect(apply.disabled).toBe(true);
++    fireEvent.submit(apply.closest('form')!);
++    expect(onApply).not.toHaveBeenCalled();
++    fireEvent.change(input, { target: { value: '0' } });
++    expect(input.getAttribute('aria-invalid')).toBe('false');
++    expect(apply.disabled).toBe(false);
++  });
++});
+diff --git a/src/components/WeeklyTable.tsx b/src/components/WeeklyTable.tsx
+new file mode 100644
+index 0000000..40ffbfc
+--- /dev/null
++++ b/src/components/WeeklyTable.tsx
+@@ -0,0 +1,97 @@
++import { useState } from 'react';
++import styles from './WeeklyTable.module.css';
++
++export interface WeeklyTableProps {
++  /** Items finished per week, oldest first. */
++  weeks: number[];
++  /** Called with the validated counts when the user applies. */
++  onApply: (weeks: number[]) => void;
++}
++
++/** Only whole numbers of 0 or more are valid. */
++export function isValidCount(text: string): boolean {
++  return /^\d+$/.test(text.trim());
++}
++
++export function WeeklyTable({ weeks, onApply }: WeeklyTableProps) {
++  const [draft, setDraft] = useState<string[]>(() => weeks.map(String));
++  const [synced, setSynced] = useState(weeks);
++
++  // Re-seed the draft when a new dataset arrives from outside (e.g. a demo).
++  if (synced !== weeks) {
++    setSynced(weeks);
++    setDraft(weeks.map(String));
++  }
++
++  const invalid = draft.map((t) => !isValidCount(t));
++  const hasInvalid = invalid.some(Boolean);
++  const canApply = !hasInvalid && draft.length > 0;
++
++  const setCell = (i: number, value: string) =>
++    setDraft((d) => d.map((t, j) => (j === i ? value : t)));
++
++  return (
++    <form
++      className={styles.form}
++      onSubmit={(e) => {
++        e.preventDefault();
++        if (canApply) onApply(draft.map((t) => Number(t.trim())));
++      }}
++    >
++      <table className={styles.table}>
++        <caption>Items finished per week</caption>
++        <thead>
++          <tr>
++            <th scope="col">Week</th>
++            <th scope="col">Items finished</th>
++            <th scope="col">Remove</th>
++          </tr>
++        </thead>
++        <tbody>
++          {draft.map((text, i) => (
++            <tr key={i}>
++              <th scope="row">Week {i + 1}</th>
++              <td>
++                <input
++                  type="text"
++                  inputMode="numeric"
++                  aria-label={`Items finished in week ${i + 1}`}
++                  aria-invalid={invalid[i] ? 'true' : 'false'}
++                  aria-describedby={invalid[i] ? `weekly-error-${i}` : undefined}
++                  value={text}
++                  onChange={(e) => setCell(i, e.target.value)}
++                  className={styles.input}
++                />
++                {invalid[i] && (
++                  <span id={`weekly-error-${i}`} role="alert" className={styles.error}>
++                    Enter a whole number, 0 or more.
++                  </span>
++                )}
++              </td>
++              <td>
++                <button
++                  type="button"
++                  aria-label={`Remove week ${i + 1}`}
++                  onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}
++                >
++                  Remove
++                </button>
++              </td>
++            </tr>
++          ))}
++        </tbody>
++      </table>
++      <div className={styles.actions}>
++        <button type="button" onClick={() => setDraft((d) => [...d, '0'])}>
++          Add week
++        </button>
++        <button type="submit" disabled={!canApply}>
++          Apply counts
++        </button>
++        {hasInvalid && (
++          <span className={styles.error}>Fix the flagged weeks before applying.</span>
++        )}
++      </div>
++    </form>
++  );
++}

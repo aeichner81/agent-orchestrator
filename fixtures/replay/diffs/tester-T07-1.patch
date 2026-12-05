@@ -1,0 +1,52 @@
+diff --git a/src/state/urlCodec.test.ts b/src/state/urlCodec.test.ts
+index 6b41056..82d883f 100644
+--- a/src/state/urlCodec.test.ts
++++ b/src/state/urlCodec.test.ts
+@@ -80,3 +80,47 @@ describe('urlCodec', () => {
+     expect(() => validateScenario(null)).toThrow();
+   });
+ });
++
++/** Inflate the raw payload of a hash, without going through validateScenario. */
++async function rawPayload(hash: string): Promise<Record<string, unknown>> {
++  const b64 = hash.replace(/^#s=/, '').replace(/-/g, '+').replace(/_/g, '/');
++  const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
++  const bytes = Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
++  const ds = new DecompressionStream('deflate');
++  const writer = ds.writable.getWriter();
++  const done = writer.write(bytes as BufferSource).then(() => writer.close());
++  const out = new Uint8Array(await new Response(ds.readable).arrayBuffer());
++  await done;
++  return JSON.parse(new TextDecoder().decode(out)) as Record<string, unknown>;
++}
++
++describe('urlCodec payload (AC-6)', () => {
++  it('the encoded payload holds only the current scenario, never saved scenarios', async () => {
++    const s = { ...make('A'), saved: [{ name: 'cut feature X' }] } as unknown as Scenario;
++    const payload = await rawPayload(await scenarioToHash(s));
++    expect(payload).not.toHaveProperty('saved');
++    expect(Object.keys(payload).sort()).toEqual(
++      ['v', 'history', 'window', 'excluded', 'question', 'remainingLow', 'remainingHigh', 'startDate', 'targetDate', 'scopeLow', 'scopeHigh', 'seed', 'runs'].sort(),
++    );
++  });
++
++  it('a scenario with no scope change decodes to the same engine setup and results', async () => {
++    const s = scenarioReducer(make('A'), { type: 'set', patch: { scopeLow: 0, scopeHigh: 0, remainingLow: 25, remainingHigh: 25 } });
++    const d = await decodeScenario(await encodeScenario(s));
++    expect(toEngineInput(d)).toEqual(toEngineInput(s));
++    const a = toEngineInput(s);
++    const b = toEngineInput(d);
++    expect(Array.from(simulateA(b.input as QuestionAInput).results)).toEqual(
++      Array.from(simulateA(a.input as QuestionAInput).results),
++    );
++  });
++
++  it('the same encoded link gives the same engine setup every time it is opened', async () => {
++    const s = make('B');
++    const encoded = await encodeScenario(s);
++    const first = toEngineInput(await decodeScenario(encoded));
++    const second = toEngineInput(await decodeScenario(encoded));
++    expect(first).toEqual(second);
++    expect(first).toEqual(toEngineInput(s));
++  });
++});

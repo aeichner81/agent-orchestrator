@@ -1,0 +1,157 @@
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index 920cc2d..5db8f70 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { App } from './App.js';
+ import { DEMO_DATASETS } from './data/demos.js';
++import { STORAGE_KEY } from './state/savedScenarios.js';
+ import { scenarioFromHash } from './state/urlCodec.js';
+ import { handleRequest } from './worker/forecast.worker.js';
+ import type { ForecastJob, ForecastRunner } from './worker/forecastClient.js';
+@@ -77,6 +78,18 @@ describe('App', () => {
+     fireEvent.click(screen.getByRole('button', { name: 'Save current scenario' }));
+     expect(screen.getByLabelText('Name of saved scenario Steady')).toBeTruthy();
+     expect(screen.getByRole('img', { name: /Completion week/ })).toBeTruthy();
++    // Wired to the current scenario and its results: the saved entry holds this demo's history and percentiles.
++    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as {
++      name: string;
++      question: string;
++      scenario: { history: { count: number }[] };
++      percentiles: { percentile: number; value: number }[];
++    }[];
++    expect(saved).toHaveLength(1);
++    expect(saved[0]!.name).toBe('Steady');
++    expect(saved[0]!.question).toBe('A');
++    expect(saved[0]!.scenario.history.map((w) => w.count)).toEqual(STEADY);
++    expect(saved[0]!.percentiles.map((p) => p.percentile)).toEqual([50, 70, 85, 95]);
+     localStorage.clear();
+   });
+ 
+diff --git a/src/components/ComparePanel.test.tsx b/src/components/ComparePanel.test.tsx
+index a9abbdb..00ff1b7 100644
+--- a/src/components/ComparePanel.test.tsx
++++ b/src/components/ComparePanel.test.tsx
+@@ -1,9 +1,12 @@
+ // @vitest-environment jsdom
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
+ import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { simulateA, simulateB } from '../engine/simulate.js';
+ import { defaultScenario } from '../state/scenario.js';
+ import { loadScenarios } from '../state/savedScenarios.js';
++import { CAPPED_TEXT, formatDate } from './format.js';
+ import { ComparePanel } from './ComparePanel.js';
+ 
+ const resA = simulateA({ sample: [3, 4, 5, 2], startDate: '2026-06-01', seed: 1, remaining: 30, runs: 500 });
+@@ -78,4 +81,77 @@ describe('ComparePanel', () => {
+     expect(screen.getByRole('cell', { name: 'Beta', hidden: true })).toBeTruthy();
+     expect(screen.queryByRole('cell', { name: 'Alpha', hidden: true })).toBeNull();
+   });
++
++  it('puts three scenarios on one chart, with a point per scenario on each line (AC-26)', () => {
++    const { container } = render(<ComparePanel scenario={scenA} result={resA} />);
++    save('One');
++    save('Two');
++    save('Three');
++    expect(screen.getByRole('img', { name: /Completion week/ })).toBeTruthy();
++    for (const p of [50, 70, 85, 95]) {
++      const id = p === 85 ? 'line-85' : `line-${p}`;
++      expect(container.querySelector(`[data-testid="${id}"]`)!.querySelectorAll('circle').length).toBe(3);
++    }
++    save('Four');
++    expect(screen.getByRole('alert').textContent).toMatch(/up to 3/);
++    expect(container.querySelector('[data-testid="line-85"]')!.querySelectorAll('circle').length).toBe(3);
++  });
++
++  it('the data table shows the same values as the saved percentiles (AC-28)', () => {
++    render(<ComparePanel scenario={scenA} result={resA} />);
++    save('One');
++    const expected = [50, 70, 85, 95].map((p) => {
++      const v = resA.rows.find((r) => r.percentile === p)!.value as { date: string | null; capped: boolean };
++      return v.capped || !v.date ? CAPPED_TEXT : formatDate(v.date);
++    });
++    const rows = screen.getAllByRole('row', { hidden: true });
++    expect(Array.from(rows[0]!.querySelectorAll('th')).map((th) => th.textContent)).toEqual([
++      'Scenario',
++      '50%',
++      '70%',
++      '85%',
++      '95%',
++    ]);
++    const dataRow = rows.find((r) => r.querySelector('td')?.textContent === 'One')!;
++    expect(Array.from(dataRow.querySelectorAll('td')).map((td) => td.textContent)).toEqual(['One', ...expected]);
++  });
++
++  it('a scenario can be renamed from the keyboard with Enter (AC-29)', () => {
++    render(<ComparePanel scenario={scenA} result={resA} />);
++    save('Draft');
++    const input = screen.getByLabelText('Name of saved scenario Draft');
++    fireEvent.change(input, { target: { value: 'Final' } });
++    fireEvent.keyDown(input, { key: 'Enter' });
++    expect(loadScenarios()[0]!.name).toBe('Final');
++  });
++
++  it('every text box has an accessible name, and the controls are buttons (AC-29)', () => {
++    const { rerender } = render(<ComparePanel scenario={scenA} result={resA} />);
++    save('Alpha');
++    rerender(<ComparePanel scenario={scenB} result={resB} />);
++    save('Beta');
++    for (const box of screen.getAllByRole('textbox')) {
++      const named = box.getAttribute('aria-label') || (box as HTMLInputElement).labels?.length;
++      expect(named, box.outerHTML).toBeTruthy();
++    }
++    expect(screen.getByRole('button', { name: 'Save current scenario' }).tagName).toBe('BUTTON');
++    const sw = screen.getByRole('group', { name: 'Question to compare' });
++    for (const b of within(sw).getAllByRole('button')) expect(b.tagName).toBe('BUTTON');
++  });
++
++  it('the 85% line is the highlighted one and the others are muted (AC-30)', () => {
++    render(<ComparePanel scenario={scenA} result={resA} />);
++    save('One');
++    expect(screen.getByTestId('line-85').getAttribute('class')).toMatch(/hot/);
++    for (const p of [50, 70, 95]) {
++      const cls = screen.getByTestId(`line-${p}`).getAttribute('class') ?? '';
++      expect(cls).toMatch(/muted/);
++      expect(cls).not.toMatch(/hot/);
++    }
++    // jsdom gives import.meta.url an http scheme, so resolve from the project root (where npm test runs).
++    const css = readFileSync(resolve(process.cwd(), 'src/components/ComparePanel.module.css'), 'utf8');
++    expect(css).toMatch(/\.hot\s*\{[^}]*color:\s*var\(--chart-accent\)/);
++    expect(css).toMatch(/\.muted\s*\{[^}]*color:\s*var\(--chart-muted-1\)/);
++    expect(css).toMatch(/\.line\s*\{[^}]*stroke:\s*currentColor/);
++  });
+ });
+diff --git a/src/state/savedScenarios.test.ts b/src/state/savedScenarios.test.ts
+index 8818170..e1ba9ab 100644
+--- a/src/state/savedScenarios.test.ts
++++ b/src/state/savedScenarios.test.ts
+@@ -84,4 +84,26 @@ describe('savedScenarios', () => {
+     s.setItem(STORAGE_KEY, JSON.stringify([{ nope: 1 }]));
+     expect(loadScenarios(s)).toEqual([]);
+   });
++
++  it('stores each scenario with the percentile values of its own result (AC-26)', () => {
++    const s = fakeStorage();
++    saveScenario('Plan', defaultScenario(), resA, s);
++    saveScenario('Plan B', { ...defaultScenario(), question: 'B' }, resB, s);
++    const [a, b] = loadScenarios(s);
++    const expectedA = [50, 70, 85, 95].map((p) => (resA.rows.find((r) => r.percentile === p)!.value as { weeks: number }).weeks);
++    const expectedB = [50, 70, 85, 95].map((p) => resB.rows.find((r) => r.percentile === p)!.value as number);
++    expect(a!.percentiles.map((p) => p.value)).toEqual(expectedA);
++    expect(b!.percentiles.map((p) => p.value)).toEqual(expectedB);
++    expect(a!.percentiles.find((p) => p.percentile === 85)!.date).toBe(
++      (resA.rows.find((r) => r.percentile === 85)!.value as { date: string | null }).date,
++    );
++  });
++
++  it('never loads more than 3 scenarios, even if storage holds more', () => {
++    const s = fakeStorage();
++    saveScenario('X', defaultScenario(), resA, s);
++    const [one] = loadScenarios(s);
++    s.setItem(STORAGE_KEY, JSON.stringify([one, one, one, one]));
++    expect(loadScenarios(s)).toHaveLength(3);
++  });
+ });

@@ -96,7 +96,7 @@ Agreed 2026-12-03, in this order, each step stopping for the owner:
 6. Publish: a public `makers-guild` repo, and the replay.
 7. Both READMEs.
 
-- Point Relay at `07-delivery-forecaster.md`, record the run, publish the replay, and fill in the README sections from the spec (pitch, GIF, replay link, architecture diagram, roster, guardrails, custom agents, "Built X with Relay" numbers, lessons, how it was built).
+- Point Relay at `07-delivery-forecaster.md`, record the run, publish the replay, and fill in the README sections from the spec (pitch, screenshot (D84), replay link, architecture diagram, roster, guardrails, custom agents, "Built X with Relay" numbers, lessons, how it was built).
 - **You can run:** the forecaster repo built by Relay, plus the public replay.
 
 ## Acceptance-criteria traceability

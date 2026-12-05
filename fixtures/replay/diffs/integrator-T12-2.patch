@@ -1,0 +1,445 @@
+diff --git a/src/components/RunChart.module.css b/src/components/RunChart.module.css
+new file mode 100644
+index 0000000..1fdd493
+--- /dev/null
++++ b/src/components/RunChart.module.css
+@@ -0,0 +1,15 @@
++.figure { margin: 0; }
++.svg { width: 100%; height: auto; touch-action: none; }
++.empty { color: #555; }
++.axis { stroke: #7a8aa0; stroke-width: 1; }
++.tick { font-size: 10px; fill: #3d4b5f; }
++.hit { fill: transparent; }
++.bar { fill: #1f5fa8; }
++.grey .bar { fill: #b9c2cf; }
++.strike { stroke: #5b6675; stroke-width: 1.5; }
++.week { cursor: pointer; }
++.week:focus-visible, .handle:focus-visible { outline: 3px solid #0b2e57; outline-offset: 1px; }
++.handle { cursor: ew-resize; }
++.handleLine { stroke: #0b2e57; stroke-width: 2; }
++.handleGrip { fill: #0b2e57; }
++.caption { font-size: 0.875rem; color: #3d4b5f; margin: 0.25rem 0 0.5rem; }
+diff --git a/src/components/RunChart.test.tsx b/src/components/RunChart.test.tsx
+new file mode 100644
+index 0000000..d6651fc
+--- /dev/null
++++ b/src/components/RunChart.test.tsx
+@@ -0,0 +1,240 @@
++// @vitest-environment jsdom
++import { act, fireEvent, render, screen } from '@testing-library/react';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { useReducer } from 'react';
++import { expect, it, vi } from 'vitest';
++import { RunChart } from './RunChart.js';
++import { defaultScenario, scenarioReducer, toEngineInput } from '../state/scenario.js';
++import type { Scenario } from '../state/scenario.js';
++
++const weeks = Array.from({ length: 6 }, (_, i) => ({ start: `2026-01-0${i + 1}`, label: `W${i + 1}`, count: i + 1 }));
++const CHART_NAME = 'Weekly throughput run chart';
++let latest: Scenario;
++
++function Harness() {
++  const [s, dispatch] = useReducer(scenarioReducer, undefined, () => {
++    const d = defaultScenario();
++    return scenarioReducer(d, { type: 'setHistory', history: weeks });
++  });
++  latest = s;
++  return (
++    <RunChart
++      weeks={s.history}
++      window={s.window}
++      excluded={s.excluded}
++      onWindowChange={(start, end) => dispatch({ type: 'setWindow', start, end })}
++      onToggleExclude={(index) => dispatch({ type: 'toggleExclude', index })}
++    />
++  );
++}
++
++/** The counts the engine would sample for the scenario passed out of the chart. */
++const sampledIn = (s: Scenario) => toEngineInput(s).sample;
++
++/** Hue in degrees of a #rrggbb colour, or NaN for a neutral grey. */
++function hueOf(hex: string): number {
++  const ch = (i: number) => parseInt(hex.replace('#', '').slice(i, i + 2), 16) / 255;
++  const [r, g, b] = [ch(0), ch(2), ch(4)] as [number, number, number];
++  const max = Math.max(r, g, b);
++  const d = max - Math.min(r, g, b);
++  if (d === 0) return NaN;
++  let h: number;
++  if (max === r) h = ((g - b) / d) % 6;
++  else if (max === g) h = (b - r) / d + 2;
++  else h = (r - g) / d + 4;
++  return (h * 60 + 360) % 360;
++}
++
++/** The chart's CSS module source, read from the project root (vitest runs there). */
++const readStyles = () => readFileSync(resolve(process.cwd(), 'src/components/RunChart.module.css'), 'utf8');
++
++/** Simulate a pointer move over the chart at a given client x (jsdom has no layout, so px = clientX). */
++function pointerMoveTo(svg: Element, clientX: number) {
++  const ev = new Event('pointermove', { bubbles: true });
++  Object.defineProperty(ev, 'clientX', { value: clientX });
++  act(() => {
++    svg.dispatchEvent(ev);
++  });
++}
++
++const SLOT = (640 - 36 - 12) / 6; // plot width / week count, from the component's layout constants
++const xForWeek = (i: number) => 36 + (i + 0.5) * SLOT;
++
++it('moves the window start with arrow keys and exposes aria-valuetext', () => {
++  render(<Harness />);
++  const start = screen.getByRole('slider', { name: 'Window start' });
++  fireEvent.keyDown(start, { key: 'ArrowRight' });
++  fireEvent.keyDown(start, { key: 'ArrowRight' });
++  expect(latest.window).toEqual({ start: 2, end: 5 });
++  expect(start.getAttribute('aria-valuetext')).toContain('W3');
++  expect(start.getAttribute('aria-valuenow')).toBe('2');
++});
++
++it('moves the window end and never crosses the start', () => {
++  render(<Harness />);
++  const end = screen.getByRole('slider', { name: 'Window end' });
++  fireEvent.keyDown(end, { key: 'ArrowLeft' });
++  expect(latest.window.end).toBe(4);
++  fireEvent.keyDown(end, { key: 'Home' });
++  expect(latest.window).toEqual({ start: 0, end: 0 });
++});
++
++it('toggles exclusion by click and keyboard, and greys excluded and out-of-window weeks', () => {
++  render(<Harness />);
++  const w2 = screen.getByTestId('week-2');
++  expect(w2.getAttribute('tabindex')).toBe('0');
++  fireEvent.keyDown(w2, { key: 'Enter' });
++  expect(latest.excluded).toEqual([2]);
++  expect(screen.getByTestId('week-2').getAttribute('data-state')).toBe('excluded');
++  fireEvent.keyDown(screen.getByTestId('week-2'), { key: ' ' });
++  expect(latest.excluded).toEqual([]);
++  fireEvent.click(screen.getByTestId('week-4'));
++  expect(latest.excluded).toEqual([4]);
++  fireEvent.keyDown(screen.getByRole('slider', { name: 'Window start' }), { key: 'ArrowRight' });
++  expect(screen.getByTestId('week-0').getAttribute('data-state')).toBe('outside window');
++});
++
++it('provides the data as a table', () => {
++  render(<Harness />);
++  expect(screen.getByRole('table', { name: 'Weekly throughput', hidden: true })).toBeTruthy();
++});
++
++// AC-12: any throughput data is drawn as a weekly run chart.
++it('draws one week per data point as a run chart, scaled to the largest week (AC-12)', () => {
++  const noop = vi.fn();
++  const { unmount } = render(
++    <RunChart weeks={weeks} window={{ start: 0, end: 5 }} excluded={[]} onWindowChange={noop} onToggleExclude={noop} />,
++  );
++  expect(screen.getByRole('group', { name: CHART_NAME })).toBeTruthy();
++  expect(document.querySelectorAll('[data-testid^="week-"]')).toHaveLength(6);
++  // Second rect in each week group is the bar; plot height is 220 - 12 - 44 = 164 and the max count is 6.
++  const barHeight = (i: number) =>
++    Number(document.querySelector(`[data-testid="week-${i}"]`)!.querySelectorAll('rect')[1]!.getAttribute('height'));
++  expect(barHeight(5)).toBeCloseTo(164, 5);
++  expect(barHeight(0)).toBeCloseTo(164 / 6, 5);
++  unmount();
++
++  render(<RunChart weeks={[]} window={{ start: 0, end: -1 }} excluded={[]} onWindowChange={noop} onToggleExclude={noop} />);
++  expect(screen.getByText('No weekly data to chart yet.')).toBeTruthy();
++});
++
++// AC-13: keyboard window changes update the state passed out, and only those weeks are sampled.
++it('keyboard window changes update the state and the sample passed out (AC-13)', () => {
++  render(<Harness />);
++  const start = screen.getByRole('slider', { name: 'Window start' });
++  fireEvent.keyDown(start, { key: 'ArrowRight' });
++  fireEvent.keyDown(start, { key: 'ArrowRight' });
++  fireEvent.keyDown(screen.getByRole('slider', { name: 'Window end' }), { key: 'ArrowLeft' });
++  expect(latest.window).toEqual({ start: 2, end: 4 });
++  expect(sampledIn(latest)).toEqual([3, 4, 5]);
++  expect(screen.getByText(/3 of 6 weeks will be sampled/)).toBeTruthy();
++});
++
++// AC-13: the handles can be dragged with the pointer, as well as used from the keyboard.
++it('drags the window start handle to another week (AC-13)', () => {
++  render(<Harness />);
++  const svg = screen.getByRole('group', { name: CHART_NAME });
++  const handle = screen.getByRole('slider', { name: 'Window start' });
++  fireEvent.pointerDown(handle, {});
++  pointerMoveTo(svg, xForWeek(3));
++  expect(latest.window).toEqual({ start: 3, end: 5 });
++  expect(sampledIn(latest)).toEqual([4, 5, 6]);
++  fireEvent.pointerUp(handle, {});
++  pointerMoveTo(svg, xForWeek(0));
++  expect(latest.window).toEqual({ start: 3, end: 5 });
++});
++
++it('drags the window end handle and it never crosses the start (AC-13)', () => {
++  render(<Harness />);
++  const svg = screen.getByRole('group', { name: CHART_NAME });
++  const handle = screen.getByRole('slider', { name: 'Window end' });
++  fireEvent.pointerDown(handle, {});
++  pointerMoveTo(svg, xForWeek(2));
++  expect(latest.window).toEqual({ start: 0, end: 2 });
++  pointerMoveTo(svg, xForWeek(0));
++  expect(latest.window).toEqual({ start: 0, end: 0 });
++  fireEvent.pointerUp(handle, {});
++});
++
++// AC-14: excluded weeks are greyed, not sampled, and shown in the table.
++it('an excluded week is greyed, not sampled, and reflected in the caption and table (AC-14)', () => {
++  render(<Harness />);
++  fireEvent.keyDown(screen.getByTestId('week-2'), { key: 'Enter' });
++  expect(latest.excluded).toEqual([2]);
++  expect(sampledIn(latest)).toEqual([1, 2, 4, 5, 6]);
++  expect(screen.getByTestId('week-2').getAttribute('data-state')).toBe('excluded');
++  expect(screen.getByTestId('week-2').getAttribute('aria-pressed')).toBe('true');
++  expect(screen.getByText(/5 of 6 weeks will be sampled/)).toBeTruthy();
++
++  const table = screen.getByRole('table', { name: 'Weekly throughput', hidden: true });
++  const rows = [...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
++  expect(rows[2]).toEqual(['W3', '3', 'Excluded']);
++  expect(rows[0]).toEqual(['W1', '1', 'Sampled']);
++
++  // Greying comes from the .grey class applied to excluded and out-of-window weeks.
++  const css = readStyles();
++  expect(css).toMatch(/\.grey\s+\.bar\s*\{/);
++});
++
++it('out-of-window weeks are greyed and not sampled (AC-14)', () => {
++  render(<Harness />);
++  fireEvent.keyDown(screen.getByRole('slider', { name: 'Window start' }), { key: 'ArrowRight' });
++  expect(screen.getByTestId('week-0').getAttribute('data-state')).toBe('outside window');
++  expect(sampledIn(latest)).toEqual([2, 3, 4, 5, 6]);
++});
++
++// AC-28: the chart's data is available as a table, and it reflects the chart's state.
++it('the data table lists every week with its count and status (AC-28)', () => {
++  render(<Harness />);
++  const table = screen.getByRole('table', { name: 'Weekly throughput', hidden: true });
++  const rows = [...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
++  expect(rows).toEqual([
++    ['W1', '1', 'Sampled'],
++    ['W2', '2', 'Sampled'],
++    ['W3', '3', 'Sampled'],
++    ['W4', '4', 'Sampled'],
++    ['W5', '5', 'Sampled'],
++    ['W6', '6', 'Sampled'],
++  ]);
++});
++
++// AC-29: every control is labelled and reachable with the keyboard alone.
++it('labels every chart control and makes each one keyboard reachable (AC-29)', () => {
++  render(<Harness />);
++  const sliders = screen.getAllByRole('slider');
++  expect(sliders.map((s) => s.getAttribute('aria-label'))).toEqual(['Window start', 'Window end']);
++  for (const s of sliders) expect(s.getAttribute('aria-valuetext')).toBeTruthy();
++
++  const weekButtons = document.querySelectorAll('[role="button"]');
++  expect(weekButtons).toHaveLength(6);
++  for (const b of weekButtons) {
++    expect(b.getAttribute('aria-label')).toMatch(/^Week of .+: \d+ items, (included|excluded|outside window)\./);
++  }
++  // 6 weeks + 2 handles, all in the tab order.
++  expect(document.querySelectorAll('[tabindex="0"]')).toHaveLength(8);
++});
++
++it('keyboard End, Home and ArrowDown work on the handles without crossing (AC-29)', () => {
++  render(<Harness />);
++  const start = screen.getByRole('slider', { name: 'Window start' });
++  fireEvent.keyDown(start, { key: 'End' });
++  expect(latest.window).toEqual({ start: 5, end: 5 });
++  fireEvent.keyDown(start, { key: 'Home' });
++  expect(latest.window).toEqual({ start: 0, end: 5 });
++  fireEvent.keyDown(screen.getByRole('slider', { name: 'Window end' }), { key: 'ArrowDown' });
++  expect(latest.window).toEqual({ start: 0, end: 4 });
++});
++
++// AC-30: the chart uses a single colour family (blues, plus neutral greys).
++it('uses one blue colour family in the chart styles (AC-30)', () => {
++  const css = readStyles();
++  const hexes = [...css.matchAll(/#([0-9a-fA-F]{6})(?![0-9a-fA-F])/g)].map((m) => m[1]!);
++  expect(hexes.length).toBeGreaterThan(0);
++  for (const hex of hexes) {
++    const hue = hueOf(hex);
++    if (Number.isNaN(hue)) continue;
++    expect(hue, `#${hex} hue`).toBeGreaterThanOrEqual(200);
++    expect(hue, `#${hex} hue`).toBeLessThanOrEqual(230);
++  }
++});
+diff --git a/src/components/RunChart.tsx b/src/components/RunChart.tsx
+new file mode 100644
+index 0000000..462da46
+--- /dev/null
++++ b/src/components/RunChart.tsx
+@@ -0,0 +1,172 @@
++import { useRef, useState } from 'react';
++import type { KeyboardEvent, PointerEvent } from 'react';
++import styles from './RunChart.module.css';
++import { DataTable } from './DataTable.js';
++import type { ScenarioWeek } from '../state/scenario.js';
++
++export interface RunChartProps {
++  weeks: ScenarioWeek[];
++  /** Inclusive indexes into weeks. */
++  window: { start: number; end: number };
++  excluded: number[];
++  onWindowChange: (start: number, end: number) => void;
++  onToggleExclude: (index: number) => void;
++}
++
++const W = 640;
++const H = 220;
++const PAD = { left: 36, right: 12, top: 12, bottom: 44 };
++
++type Handle = 'start' | 'end';
++
++/** Weekly throughput run chart with draggable window handles and per-week exclusion (AC-12/13/14). */
++export function RunChart({ weeks, window: win, excluded, onWindowChange, onToggleExclude }: RunChartProps) {
++  const svgRef = useRef<SVGSVGElement>(null);
++  const [dragging, setDragging] = useState<Handle | null>(null);
++  const n = weeks.length;
++  if (n === 0) return <p className={styles.empty}>No weekly data to chart yet.</p>;
++
++  const last = n - 1;
++  const plotW = W - PAD.left - PAD.right;
++  const plotH = H - PAD.top - PAD.bottom;
++  const slot = plotW / n;
++  const max = Math.max(1, ...weeks.map((w) => w.count));
++  const x = (i: number) => PAD.left + i * slot;
++  const barH = (c: number) => (c / max) * plotH;
++
++  const move = (handle: Handle, to: number) => {
++    const v = Math.max(0, Math.min(last, to));
++    if (handle === 'start') onWindowChange(Math.min(v, win.end), win.end);
++    else onWindowChange(win.start, Math.max(v, win.start));
++  };
++
++  const indexAt = (clientX: number): number => {
++    const rect = svgRef.current!.getBoundingClientRect();
++    const px = rect.width > 0 ? ((clientX - rect.left) / rect.width) * W : clientX;
++    return Math.floor((px - PAD.left) / slot);
++  };
++
++  const onPointerMove = (e: PointerEvent) => {
++    if (dragging) move(dragging, indexAt(e.clientX));
++  };
++
++  const onHandleKey = (handle: Handle) => (e: KeyboardEvent) => {
++    const cur = handle === 'start' ? win.start : win.end;
++    let to: number | null = null;
++    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') to = cur - 1;
++    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') to = cur + 1;
++    else if (e.key === 'Home') to = 0;
++    else if (e.key === 'End') to = last;
++    if (to === null) return;
++    e.preventDefault();
++    move(handle, to);
++  };
++
++  const isOut = (i: number) => i < win.start || i > win.end;
++  const isExcluded = (i: number) => excluded.includes(i);
++  const sampled = weeks.filter((_, i) => !isOut(i) && !isExcluded(i)).length;
++
++  const handle = (h: Handle) => {
++    const idx = h === 'start' ? win.start : win.end;
++    const hx = h === 'start' ? x(idx) : x(idx + 1);
++    const label = h === 'start' ? 'Window start' : 'Window end';
++    return (
++      <g
++        key={h}
++        role="slider"
++        tabIndex={0}
++        aria-label={label}
++        aria-orientation="horizontal"
++        aria-valuemin={h === 'start' ? 0 : win.start}
++        aria-valuemax={h === 'start' ? win.end : last}
++        aria-valuenow={idx}
++        aria-valuetext={`${label}: week of ${weeks[idx]?.label ?? ''} (week ${idx + 1} of ${n})`}
++        className={styles.handle}
++        onKeyDown={onHandleKey(h)}
++        onPointerDown={(e) => {
++          (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
++          setDragging(h);
++        }}
++        onPointerUp={() => setDragging(null)}
++        onPointerCancel={() => setDragging(null)}
++      >
++        <line x1={hx} x2={hx} y1={PAD.top - 4} y2={PAD.top + plotH} className={styles.handleLine} />
++        <rect x={hx - 6} y={PAD.top + plotH / 2 - 12} width={12} height={24} rx={3} className={styles.handleGrip} />
++      </g>
++    );
++  };
++
++  return (
++    <figure className={styles.figure}>
++      <svg
++        ref={svgRef}
++        viewBox={`0 0 ${W} ${H}`}
++        className={styles.svg}
++        role="group"
++        aria-label="Weekly throughput run chart"
++        onPointerMove={onPointerMove}
++      >
++        <line x1={PAD.left} x2={W - PAD.right} y1={PAD.top + plotH} y2={PAD.top + plotH} className={styles.axis} />
++        <text x={PAD.left - 6} y={PAD.top + 8} textAnchor="end" className={styles.tick}>
++          {max}
++        </text>
++        <text x={PAD.left - 6} y={PAD.top + plotH} textAnchor="end" className={styles.tick}>
++          0
++        </text>
++        {weeks.map((w, i) => {
++          const grey = isOut(i) || isExcluded(i);
++          const bw = Math.max(1, slot * 0.7);
++          const bx = x(i) + (slot - bw) / 2;
++          const h = barH(w.count);
++          const state = isExcluded(i) ? 'excluded' : isOut(i) ? 'outside window' : 'included';
++          const toggle = () => onToggleExclude(i);
++          return (
++            <g
++              key={w.start}
++              role="button"
++              tabIndex={0}
++              aria-pressed={isExcluded(i)}
++              aria-label={`Week of ${w.label}: ${w.count} items, ${state}. Press to ${isExcluded(i) ? 'include' : 'exclude'}.`}
++              data-testid={`week-${i}`}
++              data-state={state}
++              className={`${styles.week} ${grey ? styles.grey : styles.active}`}
++              onClick={toggle}
++              onKeyDown={(e) => {
++                if (e.key === 'Enter' || e.key === ' ') {
++                  e.preventDefault();
++                  toggle();
++                }
++              }}
++            >
++              <rect x={x(i)} y={PAD.top} width={slot} height={plotH} className={styles.hit} />
++              <rect x={bx} y={PAD.top + plotH - h} width={bw} height={h} className={styles.bar} />
++              {isExcluded(i) && (
++                <line x1={bx} x2={bx + bw} y1={PAD.top + plotH - h} y2={PAD.top + plotH} className={styles.strike} />
++              )}
++              {(n <= 16 || i % Math.ceil(n / 12) === 0) && (
++                <text x={x(i) + slot / 2} y={H - PAD.bottom + 14} textAnchor="middle" className={styles.tick}>
++                  {w.label}
++                </text>
++              )}
++            </g>
++          );
++        })}
++        {handle('start')}
++        {handle('end')}
++      </svg>
++      <figcaption className={styles.caption}>
++        {sampled} of {n} weeks will be sampled. Drag the handles or use arrow keys to set the window; select a week to
++        exclude it.
++      </figcaption>
++      <DataTable
++        caption="Weekly throughput"
++        columns={['Week', 'Items finished', 'Status']}
++        rows={weeks.map((w, i) => [
++          w.label,
++          w.count,
++          isExcluded(i) ? 'Excluded' : isOut(i) ? 'Outside window' : 'Sampled',
++        ])}
++      />
++    </figure>
++  );
++}

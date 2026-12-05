@@ -1,0 +1,201 @@
+diff --git a/src/engine/health.test.ts b/src/engine/health.test.ts
+new file mode 100644
+index 0000000..57da96b
+--- /dev/null
++++ b/src/engine/health.test.ts
+@@ -0,0 +1,130 @@
++import { describe, expect, it } from 'vitest';
++import { healthChecks } from './health.js';
++
++const codes = (sample: number[], remainingHigh = 10) =>
++  healthChecks({ sample, remainingHigh }).map((w) => w.code);
++
++describe('healthChecks', () => {
++  it('warns on 6 weeks (AC-5)', () => {
++    expect(codes([5, 5, 5, 5, 5, 5])).toEqual(['little-history']);
++  });
++  it('no history warning at 8 weeks', () => {
++    expect(codes(Array(8).fill(5))).toEqual([]);
++  });
++  it('detects process change (AC-20)', () => {
++    expect(codes([1, 1, 1, 1, 9, 9, 9, 9])).toEqual(['process-change']);
++  });
++  it('no process change at exactly 40%', () => {
++    expect(codes([4, 4, 4, 4, 6, 6, 6, 6])).toEqual([]);
++  });
++  it('leaves out middle week when odd', () => {
++    expect(codes([1, 1, 1, 1, 100, 9, 9, 9, 9])).toContain('process-change');
++    expect(codes([5, 5, 5, 5, 0, 5, 5, 5, 5], 1)).toEqual([]);
++  });
++  it('no process check under 8 weeks', () => {
++    expect(codes([1, 1, 9, 9])).toEqual(['little-history']);
++  });
++  it('warns on many zero weeks (AC-21)', () => {
++    expect(codes([0, 5, 5, 5, 0, 5, 5, 5])).toEqual(['many-zero-weeks']);
++    expect(codes([0, 5, 5, 5, 5, 5, 5, 5])).toEqual([]);
++  });
++  it('warns on very large backlog (AC-22)', () => {
++    expect(codes(Array(8).fill(5), 121)).toEqual(['large-backlog']);
++    expect(codes(Array(8).fill(5), 120)).toEqual([]);
++  });
++  it('handles empty sample', () => {
++    expect(codes([])).toEqual([]);
++  });
++});
++
++describe('AC-5: six weeks of history', () => {
++  it('shows exactly one not-much-history warning, with the week count in the message', () => {
++    const warnings = healthChecks({ sample: [5, 5, 5, 5, 5, 5], remainingHigh: 10 });
++    expect(warnings.map((w) => w.code)).toEqual(['little-history']);
++    expect(warnings[0]?.severity).toBe('warning');
++    expect(warnings[0]?.message).toContain('6 weeks');
++  });
++  it('still warns at 7 weeks, and skips the process-change check', () => {
++    // A big shift between halves would trigger process-change at 8+ weeks.
++    expect(codes([1, 1, 1, 9, 9, 9, 9])).toEqual(['little-history']);
++  });
++});
++
++describe('AC-20: process change on demo-shaped data', () => {
++  it('flags New Process Team (clearly higher after week 10)', () => {
++    const sample = [3, 4, 3, 5, 4, 3, 4, 5, 3, 4, 8, 7, 9, 8, 7, 8, 9, 8, 7, 8];
++    expect(codes(sample)).toEqual(['process-change']);
++  });
++  it('does not flag Steady Squad (stable 3–7 a week)', () => {
++    const sample = [3, 5, 4, 6, 7, 3, 5, 4, 6, 5, 4, 5, 6, 3, 7, 5, 4, 6, 5, 4];
++    expect(codes(sample)).toEqual([]);
++  });
++});
++
++describe('AC-21: many zero weeks on demo-shaped data', () => {
++  it('flags Rollercoaster Team (volatile, several zero weeks)', () => {
++    const sample = [0, 7, 2, 0, 5, 0, 9, 1, 0, 6, 3, 0, 8, 0, 4, 2, 0, 7, 1, 5];
++    expect(codes(sample)).toEqual(['many-zero-weeks']);
++  });
++  it('warns at exactly 25% zero weeks', () => {
++    const sample = [0, 5, 5, 5, 0, 5, 5, 5, 0, 5, 5, 5, 0, 5, 5, 5];
++    expect(codes(sample)).toEqual(['many-zero-weeks']);
++  });
++  it('does not warn at 18.75% zero weeks', () => {
++    const sample = [0, 5, 5, 5, 0, 5, 5, 5, 0, 5, 5, 5, 5, 5, 5, 5];
++    expect(codes(sample)).toEqual([]);
++  });
++});
++
++describe('AC-22: backlog is compared with the sample total, not the largest week', () => {
++  it('uses 3 × the total finished in the sample', () => {
++    // Total 80, so the threshold is 240. The largest week (10) would give 30.
++    expect(codes(Array(8).fill(10), 240)).toEqual([]);
++    expect(codes(Array(8).fill(10), 241)).toEqual(['large-backlog']);
++  });
++  it('uses the remaining high end passed in', () => {
++    expect(codes(Array(8).fill(10), 100)).toEqual([]);
++  });
++  it('explains the backlog warning in its message', () => {
++    const [w] = healthChecks({ sample: Array(8).fill(5), remainingHigh: 121 });
++    expect(w?.code).toBe('large-backlog');
++    expect(w?.severity).toBe('warning');
++    expect(w?.message).toContain('3 times');
++  });
++});
++
++describe('warnings are gentle and stack without blocking', () => {
++  it('returns every applicable warning at once, each with severity warning', () => {
++    const warnings = healthChecks({ sample: [0, 0, 0, 0, 10, 10, 10, 10], remainingHigh: 121 });
++    expect(warnings.map((w) => w.code)).toEqual(['process-change', 'many-zero-weeks', 'large-backlog']);
++    for (const w of warnings) {
++      expect(w.severity).toBe('warning');
++      expect(w.message.length).toBeGreaterThan(0);
++    }
++  });
++});
++
++describe('independent checks against docs/METHOD.md', () => {
++  it('flags a process change when the second half drops (either direction)', () => {
++    expect(codes([9, 9, 9, 9, 1, 1, 1, 1])).toEqual(['process-change']);
++  });
++  it('flags just over 40% (first 4, second 6.25, overall 5.125)', () => {
++    expect(codes([4, 4, 4, 4, 6, 6, 6, 7])).toEqual(['process-change']);
++  });
++  it('AC-5: six weeks with a big shift between halves gives only little-history', () => {
++    expect(codes([1, 1, 1, 9, 9, 9], 10)).toEqual(['little-history']);
++  });
++  it('AC-5: one week gives the warning with a singular message', () => {
++    const [w] = healthChecks({ sample: [5], remainingHigh: 1 });
++    expect(w?.code).toBe('little-history');
++    expect(w?.message).toContain('only 1 week ');
++  });
++  it('AC-21: warns at exactly 2 of 8 zero weeks (25%), with halves balanced', () => {
++    expect(codes([0, 5, 5, 5, 0, 5, 5, 5], 1)).toEqual(['many-zero-weeks']);
++  });
++  it('never throws and returns an array for a huge backlog on a short sample', () => {
++    const warnings = healthChecks({ sample: [2, 3], remainingHigh: 1_000_000 });
++    expect(Array.isArray(warnings)).toBe(true);
++    expect(warnings.map((w) => w.code)).toEqual(['little-history', 'large-backlog']);
++  });
++});
+diff --git a/src/engine/health.ts b/src/engine/health.ts
+new file mode 100644
+index 0000000..6b7786f
+--- /dev/null
++++ b/src/engine/health.ts
+@@ -0,0 +1,59 @@
++export type HealthWarningCode = 'little-history' | 'process-change' | 'many-zero-weeks' | 'large-backlog';
++
++export interface HealthWarning {
++  code: HealthWarningCode;
++  severity: 'warning';
++  message: string;
++}
++
++export interface HealthInput {
++  /** Weekly counts of the sampled weeks. */
++  sample: number[];
++  /** Remaining items; the high end when a range. */
++  remainingHigh: number;
++}
++
++const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length;
++
++/** Gentle warnings per docs/METHOD.md. Never blocks a forecast. */
++export function healthChecks({ sample, remainingHigh }: HealthInput): HealthWarning[] {
++  const out: HealthWarning[] = [];
++  const n = sample.length;
++  if (n === 0) return out;
++  if (n < 8) {
++    out.push({
++      code: 'little-history',
++      severity: 'warning',
++      message: `Not much history: only ${n} week${n === 1 ? '' : 's'} in the sample. Treat the forecast with extra care.`,
++    });
++  } else {
++    const half = Math.floor(n / 2);
++    const first = sample.slice(0, half);
++    const second = sample.slice(n - half);
++    const overall = mean(sample);
++    if (Math.abs(mean(first) - mean(second)) > 0.4 * overall) {
++      out.push({
++        code: 'process-change',
++        severity: 'warning',
++        message: 'The process may have changed: the first and second halves of the history differ a lot.',
++      });
++    }
++  }
++  const zeros = sample.filter((c) => c === 0).length;
++  if (zeros / n >= 0.25) {
++    out.push({
++      code: 'many-zero-weeks',
++      severity: 'warning',
++      message: `Many weeks with nothing finished: ${zeros} of ${n} sampled weeks are 0.`,
++    });
++  }
++  const total = sample.reduce((a, b) => a + b, 0);
++  if (remainingHigh > 3 * total) {
++    out.push({
++      code: 'large-backlog',
++      severity: 'warning',
++      message: 'Very large backlog: the remaining items are more than 3 times everything finished in the sample.',
++    });
++  }
++  return out;
++}

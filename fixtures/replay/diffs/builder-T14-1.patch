@@ -1,0 +1,423 @@
+diff --git a/src/components/HealthWarnings.module.css b/src/components/HealthWarnings.module.css
+new file mode 100644
+index 0000000..2822998
+--- /dev/null
++++ b/src/components/HealthWarnings.module.css
+@@ -0,0 +1,4 @@
++.box { border: 1px solid var(--border); border-left: 4px solid var(--chart-muted-1); background: var(--surface); padding: 0.5rem 1rem; margin: 1rem 0; }
++.heading { margin: 0.2rem 0; font-size: 1rem; }
++.list { margin: 0.3rem 0; padding-left: 1.2rem; }
++.note { margin: 0.3rem 0; color: var(--text-muted); font-size: 0.9rem; }
+diff --git a/src/components/HealthWarnings.tsx b/src/components/HealthWarnings.tsx
+new file mode 100644
+index 0000000..a7fa534
+--- /dev/null
++++ b/src/components/HealthWarnings.tsx
+@@ -0,0 +1,20 @@
++import type { HealthWarning } from '../engine/health.js';
++import styles from './HealthWarnings.module.css';
++
++/** Gentle, non-blocking warnings. */
++export function HealthWarnings({ warnings }: { warnings: HealthWarning[] }) {
++  if (warnings.length === 0) return null;
++  return (
++    <section aria-label="Things to keep in mind" className={styles.box}>
++      <h3 className={styles.heading}>Things to keep in mind</h3>
++      <ul className={styles.list}>
++        {warnings.map((w) => (
++          <li key={w.code} data-code={w.code}>
++            {w.message}
++          </li>
++        ))}
++      </ul>
++      <p className={styles.note}>The forecast still ran. These are only heads-ups.</p>
++    </section>
++  );
++}
+diff --git a/src/components/Histogram.module.css b/src/components/Histogram.module.css
+new file mode 100644
+index 0000000..223b8d3
+--- /dev/null
++++ b/src/components/Histogram.module.css
+@@ -0,0 +1,8 @@
++.figure { margin: 1rem 0; }
++.svg { width: 100%; height: auto; max-width: 40rem; }
++.axis { stroke: var(--chart-grid); }
++.tick { fill: var(--text-muted); font-size: 10px; }
++.bar { fill: var(--chart-muted-1); }
++.barMarker { fill: var(--chart-accent); }
++.legend { color: var(--text-muted); font-size: 0.9rem; }
++.swatch { display: inline-block; width: 0.8rem; height: 0.8rem; background: var(--chart-accent); vertical-align: middle; }
+diff --git a/src/components/Histogram.tsx b/src/components/Histogram.tsx
+new file mode 100644
+index 0000000..d5bba56
+--- /dev/null
++++ b/src/components/Histogram.tsx
+@@ -0,0 +1,96 @@
++import { DataTable } from './DataTable.js';
++import styles from './Histogram.module.css';
++
++export interface HistogramProps {
++  /** One value per run: weeks (A) or items (B). */
++  values: ArrayLike<number>;
++  kind: 'A' | 'B';
++  /** The value of the highlighted (85%) marker. */
++  markerValue: number;
++  /** Turns a bin's start value into a label (A: a date; B: a count). */
++  label: (value: number) => string;
++  title: string;
++  maxBins?: number;
++}
++
++export interface Bin {
++  from: number;
++  to: number;
++  count: number;
++}
++
++export function makeBins(values: ArrayLike<number>, maxBins: number): Bin[] {
++  if (values.length === 0) return [];
++  let min = Infinity;
++  let max = -Infinity;
++  for (let i = 0; i < values.length; i++) {
++    const v = values[i]!;
++    if (v < min) min = v;
++    if (v > max) max = v;
++  }
++  const width = Math.max(1, Math.ceil((max - min + 1) / maxBins));
++  const n = Math.ceil((max - min + 1) / width);
++  const bins: Bin[] = Array.from({ length: n }, (_, i) => ({ from: min + i * width, to: min + (i + 1) * width - 1, count: 0 }));
++  for (let i = 0; i < values.length; i++) bins[Math.floor((values[i]! - min) / width)]!.count++;
++  return bins;
++}
++
++const W = 640;
++const H = 240;
++const PAD = { l: 40, r: 10, t: 12, b: 30 };
++
++/** SVG histogram: the bar holding the 85% marker is highlighted, the rest muted (AC-30), with a data table (AC-28). */
++export function Histogram({ values, kind, markerValue, label, title, maxBins = 40 }: HistogramProps) {
++  const bins = makeBins(values, maxBins);
++  const maxCount = Math.max(1, ...bins.map((b) => b.count));
++  const bw = (W - PAD.l - PAD.r) / Math.max(1, bins.length);
++  const total = values.length;
++  const isMarker = (b: Bin) => markerValue >= b.from && markerValue <= b.to;
++  const range = (b: Bin) => (b.from === b.to ? label(b.from) : `${label(b.from)} to ${label(b.to)}`);
++  const tickEvery = Math.max(1, Math.ceil(bins.length / 6));
++  return (
++    <figure className={styles.figure}>
++      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title} className={styles.svg}>
++        <title>{title}</title>
++        <line x1={PAD.l} x2={W - PAD.r} y1={H - PAD.b} y2={H - PAD.b} className={styles.axis} />
++        <text x={PAD.l - 4} y={PAD.t + 8} textAnchor="end" className={styles.tick}>
++          {maxCount}
++        </text>
++        <text x={PAD.l - 4} y={H - PAD.b} textAnchor="end" className={styles.tick}>
++          0
++        </text>
++        {bins.map((b, i) => {
++          const h = ((H - PAD.t - PAD.b) * b.count) / maxCount;
++          const marker = isMarker(b);
++          return (
++            <g key={b.from}>
++              <rect
++                data-testid={marker ? 'bar-marker' : 'bar'}
++                x={PAD.l + i * bw + 0.5}
++                y={H - PAD.b - h}
++                width={Math.max(1, bw - 1)}
++                height={h}
++                className={marker ? styles.barMarker : styles.bar}
++              >
++                <title>{`${range(b)}: ${b.count} runs`}</title>
++              </rect>
++              {i % tickEvery === 0 && (
++                <text x={PAD.l + i * bw + bw / 2} y={H - PAD.b + 14} textAnchor="middle" className={styles.tick}>
++                  {label(b.from)}
++                </text>
++              )}
++            </g>
++          );
++        })}
++      </svg>
++      <figcaption className={styles.legend}>
++        <span className={styles.swatch} aria-hidden="true" /> 85% marker: {label(markerValue)}
++      </figcaption>
++      <DataTable
++        caption={`${title}: data`}
++        columns={[kind === 'A' ? 'Completion date' : 'Items completed', 'Runs', 'Share of runs']}
++        rows={bins.map((b) => [range(b), b.count, `${((100 * b.count) / total).toFixed(1)}%`])}
++      />
++    </figure>
++  );
++}
+diff --git a/src/components/PercentileTable.module.css b/src/components/PercentileTable.module.css
+new file mode 100644
+index 0000000..dc100d3
+--- /dev/null
++++ b/src/components/PercentileTable.module.css
+@@ -0,0 +1,4 @@
++.table { border-collapse: collapse; margin: 1rem 0; min-width: 18rem; }
++.caption { text-align: left; font-weight: 600; margin-bottom: 0.3rem; }
++.table th, .table td { border: 1px solid var(--border); padding: 0.35rem 0.8rem; text-align: left; }
++.highlight th, .highlight td { background: var(--chart-accent); color: var(--surface); font-weight: 700; }
+diff --git a/src/components/PercentileTable.tsx b/src/components/PercentileTable.tsx
+new file mode 100644
+index 0000000..87d228f
+--- /dev/null
++++ b/src/components/PercentileTable.tsx
+@@ -0,0 +1,38 @@
++import styles from './PercentileTable.module.css';
++
++export interface PercentileTableRow {
++  percentile: number;
++  /** Text shown in the result column. */
++  text: string;
++}
++
++export interface PercentileTableProps {
++  kind: 'A' | 'B';
++  rows: PercentileTableRow[];
++  highlight?: number;
++}
++
++/** 50/70/85/95% table; the 85% row is highlighted. */
++export function PercentileTable({ kind, rows, highlight = 85 }: PercentileTableProps) {
++  return (
++    <table className={styles.table}>
++      <caption className={styles.caption}>
++        {kind === 'A' ? 'Completion date by confidence' : 'Items completed by confidence'}
++      </caption>
++      <thead>
++        <tr>
++          <th scope="col">Confidence</th>
++          <th scope="col">{kind === 'A' ? 'Finished by' : 'Completed'}</th>
++        </tr>
++      </thead>
++      <tbody>
++        {rows.map((r) => (
++          <tr key={r.percentile} className={r.percentile === highlight ? styles.highlight : undefined} data-highlight={r.percentile === highlight}>
++            <th scope="row">{r.percentile}%</th>
++            <td>{r.text}</td>
++          </tr>
++        ))}
++      </tbody>
++    </table>
++  );
++}
+diff --git a/src/components/ResultsPanel.module.css b/src/components/ResultsPanel.module.css
+new file mode 100644
+index 0000000..29080b4
+--- /dev/null
++++ b/src/components/ResultsPanel.module.css
+@@ -0,0 +1,3 @@
++.panel { margin: 1.5rem 0; }
++.sentence { font-size: 1.5rem; font-weight: 500; margin: 0.5rem 0; }
++.message { background: var(--surface); border: 1px solid var(--border); padding: 0.6rem 1rem; }
+diff --git a/src/components/ResultsPanel.test.tsx b/src/components/ResultsPanel.test.tsx
+new file mode 100644
+index 0000000..f1ed408
+--- /dev/null
++++ b/src/components/ResultsPanel.test.tsx
+@@ -0,0 +1,80 @@
++// @vitest-environment jsdom
++import { render, screen, within } from '@testing-library/react';
++import { expect, it } from 'vitest';
++import { healthChecks } from '../engine/health.js';
++import { simulateA, simulateB } from '../engine/simulate.js';
++import { ResultsPanel } from './ResultsPanel.js';
++
++const START = '2027-01-04';
++const steady = [5, 5, 5, 5, 5, 5, 5, 5, 5, 5];
++const varied = [3, 7, 4, 5, 6, 3, 5, 7, 4, 6];
++
++const resultA = simulateA({ sample: steady, startDate: START, seed: 1, remaining: 50, runs: 500 });
++const resultB = simulateB({ sample: varied, startDate: START, seed: 1, targetDate: '2027-02-15', runs: 2000 });
++
++it('shows the A sentence, percentile table, histogram and data table (AC-15, AC-28)', () => {
++  render(<ResultsPanel result={resultA} startDate={START} warnings={[]} />);
++  expect(screen.getByText(/We're 85% confident of finishing by/).textContent).toBe(
++    "We're 85% confident of finishing by 15 March 2027.",
++  );
++  const table = screen.getByRole('table', { name: 'Completion date by confidence' });
++  expect(within(table).getAllByRole('row')).toHaveLength(5);
++  expect(within(table).getByText('50%')).toBeTruthy();
++  expect(within(table).getByText('95%')).toBeTruthy();
++  expect(screen.getByRole('img', { name: 'Histogram of completion dates' })).toBeTruthy();
++  expect(screen.getByRole('table', { name: 'Histogram of completion dates: data' })).toBeTruthy();
++});
++
++it('highlights only the 85% bar and row (AC-30)', () => {
++  render(<ResultsPanel result={resultB} startDate={START} targetDate="2027-02-15" warnings={[]} />);
++  expect(screen.getAllByTestId('bar-marker')).toHaveLength(1);
++  expect(screen.getAllByTestId('bar').length).toBeGreaterThan(0);
++  const rows = screen.getAllByRole('row').filter((r) => r.getAttribute('data-highlight') === 'true');
++  expect(rows).toHaveLength(1);
++  expect(rows[0]!.textContent).toContain('85%');
++});
++
++it('reads B as at least N items (AC-16)', () => {
++  render(<ResultsPanel result={resultB} startDate={START} targetDate="2027-02-15" warnings={[]} />);
++  const at85 = resultB.rows.find((r) => r.percentile === 85)!.value;
++  expect(screen.getByText(`at least ${at85} items`)).toBeTruthy();
++  expect(screen.getAllByText(/^At least \d+ items$/)).toHaveLength(4);
++  expect(screen.getByRole('img', { name: 'Histogram of items completed' })).toBeTruthy();
++  expect(screen.getByRole('table', { name: 'Histogram of items completed: data' })).toBeTruthy();
++});
++
++it('shows the more than 1,000 weeks message', () => {
++  const capped = simulateA({ sample: [0, 0, 0, 1], startDate: START, seed: 1, remaining: 5000, runs: 50 });
++  render(<ResultsPanel result={capped} startDate={START} warnings={[]} />);
++  expect(screen.getAllByText(/more than 1,000 weeks/i).length).toBeGreaterThan(0);
++});
++
++it('shows the less than a week away message', () => {
++  const soon = simulateB({ sample: varied, startDate: START, seed: 1, targetDate: '2027-01-08', runs: 50 });
++  render(<ResultsPanel result={soon} startDate={START} warnings={[]} />);
++  expect(screen.getByText(/less than a week away/)).toBeTruthy();
++  expect(screen.queryByRole('img')).toBeNull();
++});
++
++it('shows the no-forecast message', () => {
++  render(<ResultsPanel result={null} startDate={START} message="Every week in the sample is 0." warnings={[]} />);
++  expect(screen.getByRole('status').textContent).toBe('Every week in the sample is 0.');
++});
++
++it('shows the not-much-history warning and still shows the forecast (AC-5)', () => {
++  const sample = [4, 5, 6, 5, 4, 6];
++  const result = simulateA({ sample, startDate: START, seed: 3, remaining: 20, runs: 200 });
++  const warnings = healthChecks({ sample, remainingHigh: 20 });
++  render(<ResultsPanel result={result} startDate={START} warnings={warnings} />);
++  expect(screen.getByText(/Not much history/)).toBeTruthy();
++  expect(screen.getByText(/We're 85% confident of finishing by/)).toBeTruthy();
++});
++
++it('shows process change, zero weeks and large backlog warnings (AC-20, AC-21, AC-22)', () => {
++  const sample = [1, 0, 1, 0, 0, 1, 8, 9, 10, 9];
++  const warnings = healthChecks({ sample, remainingHigh: 500 });
++  render(<ResultsPanel result={null} startDate={START} message="x" warnings={warnings} />);
++  expect(screen.getByText(/process may have changed/)).toBeTruthy();
++  expect(screen.getByText(/Many weeks with nothing finished/)).toBeTruthy();
++  expect(screen.getByText(/Very large backlog/)).toBeTruthy();
++});
+diff --git a/src/components/ResultsPanel.tsx b/src/components/ResultsPanel.tsx
+new file mode 100644
+index 0000000..4fe08bc
+--- /dev/null
++++ b/src/components/ResultsPanel.tsx
+@@ -0,0 +1,101 @@
++import type { HealthWarning } from '../engine/health.js';
++import { weeksToDate } from '../engine/simulate.js';
++import type { ForecastResult } from '../worker/forecastClient.js';
++import { CAPPED_TEXT, formatDate } from './format.js';
++import { Histogram } from './Histogram.js';
++import { HealthWarnings } from './HealthWarnings.js';
++import { PercentileTable } from './PercentileTable.js';
++import styles from './ResultsPanel.module.css';
++
++export interface ResultsPanelProps {
++  result: ForecastResult | null;
++  startDate: string;
++  /** Question B target date. */
++  targetDate?: string;
++  /** Why no forecast is possible. */
++  message?: string | null;
++  warnings: HealthWarning[];
++}
++
++export function ResultsPanel({ result, startDate, targetDate, message, warnings }: ResultsPanelProps) {
++  const warn = <HealthWarnings warnings={warnings} />;
++  if (!result) {
++    return (
++      <section aria-label="Results" className={styles.panel}>
++        {message && (
++          <p role="status" className={styles.message}>
++            {message}
++          </p>
++        )}
++        {warn}
++      </section>
++    );
++  }
++  if (result.kind === 'B' && result.lessThanAWeek) {
++    return (
++      <section aria-label="Results" className={styles.panel}>
++        <p role="status" className={styles.message}>
++          That date is less than a week away, so there is nothing to forecast. Pick a later date.
++        </p>
++        {warn}
++      </section>
++    );
++  }
++
++  if (result.kind === 'A') {
++    const at85 = result.rows.find((r) => r.percentile === 85)!.value;
++    const weekLabel = (w: number) => (w > 1000 ? CAPPED_TEXT : formatDate(weeksToDate(startDate, w)));
++    const dateText = (v: { date: string | null; capped: boolean }) =>
++      v.capped || v.date === null ? CAPPED_TEXT : formatDate(v.date);
++    return (
++      <section aria-label="Results" className={styles.panel}>
++        <p className={styles.sentence}>
++          {at85.capped ? (
++            <>
++              We can't give an 85% date: it would take <strong>more than 1,000 weeks</strong>.
++            </>
++          ) : (
++            <>
++              We're 85% confident of finishing by <strong>{dateText(at85)}</strong>.
++            </>
++          )}
++        </p>
++        <PercentileTable
++          kind="A"
++          rows={result.rows.map((r) => ({ percentile: r.percentile, text: dateText(r.value) }))}
++        />
++        <Histogram
++          kind="A"
++          values={Array.from(result.results)}
++          markerValue={at85.weeks}
++          label={weekLabel}
++          title="Histogram of completion dates"
++        />
++        {warn}
++      </section>
++    );
++  }
++
++  const at85 = result.rows.find((r) => r.percentile === 85)!.value;
++  const by = targetDate ? ` by ${formatDate(targetDate)}` : '';
++  return (
++    <section aria-label="Results" className={styles.panel}>
++      <p className={styles.sentence}>
++        We're 85% confident of completing <strong>at least {at85} items</strong>
++        {by}.
++      </p>
++      <PercentileTable
++        kind="B"
++        rows={result.rows.map((r) => ({ percentile: r.percentile, text: `At least ${r.value} items` }))}
++      />
++      <Histogram
++        kind="B"
++        values={Array.from(result.results)}
++        markerValue={at85}
++        label={(v) => String(v)}
++        title="Histogram of items completed"
++      />
++      {warn}
++    </section>
++  );
++}
+diff --git a/src/components/format.ts b/src/components/format.ts
+new file mode 100644
+index 0000000..edfbf95
+--- /dev/null
++++ b/src/components/format.ts
+@@ -0,0 +1,9 @@
++const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
++
++/** ISO YYYY-MM-DD to "12 March 2027". No time zones involved. */
++export function formatDate(iso: string): string {
++  const [y, m, d] = iso.split('-').map(Number);
++  return `${d} ${MONTHS[m! - 1]} ${y}`;
++}
++
++export const CAPPED_TEXT = 'More than 1,000 weeks';

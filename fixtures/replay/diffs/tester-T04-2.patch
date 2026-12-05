@@ -1,0 +1,33 @@
+diff --git a/src/engine/health.test.ts b/src/engine/health.test.ts
+index f276e57..57da96b 100644
+--- a/src/engine/health.test.ts
++++ b/src/engine/health.test.ts
+@@ -103,3 +103,28 @@ describe('warnings are gentle and stack without blocking', () => {
+     }
+   });
+ });
++
++describe('independent checks against docs/METHOD.md', () => {
++  it('flags a process change when the second half drops (either direction)', () => {
++    expect(codes([9, 9, 9, 9, 1, 1, 1, 1])).toEqual(['process-change']);
++  });
++  it('flags just over 40% (first 4, second 6.25, overall 5.125)', () => {
++    expect(codes([4, 4, 4, 4, 6, 6, 6, 7])).toEqual(['process-change']);
++  });
++  it('AC-5: six weeks with a big shift between halves gives only little-history', () => {
++    expect(codes([1, 1, 1, 9, 9, 9], 10)).toEqual(['little-history']);
++  });
++  it('AC-5: one week gives the warning with a singular message', () => {
++    const [w] = healthChecks({ sample: [5], remainingHigh: 1 });
++    expect(w?.code).toBe('little-history');
++    expect(w?.message).toContain('only 1 week ');
++  });
++  it('AC-21: warns at exactly 2 of 8 zero weeks (25%), with halves balanced', () => {
++    expect(codes([0, 5, 5, 5, 0, 5, 5, 5], 1)).toEqual(['many-zero-weeks']);
++  });
++  it('never throws and returns an array for a huge backlog on a short sample', () => {
++    const warnings = healthChecks({ sample: [2, 3], remainingHigh: 1_000_000 });
++    expect(Array.isArray(warnings)).toBe(true);
++    expect(warnings.map((w) => w.code)).toEqual(['little-history', 'large-backlog']);
++  });
++});

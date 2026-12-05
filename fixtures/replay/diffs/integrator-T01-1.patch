@@ -1,0 +1,219 @@
+diff --git a/docs/DECISIONS.md b/docs/DECISIONS.md
+new file mode 100644
+index 0000000..823c8b0
+--- /dev/null
++++ b/docs/DECISIONS.md
+@@ -0,0 +1,9 @@
++# Decisions
++
++Operator's answers from the plan.
++
++1. **Health check wording.** AC-22 / feature 6 say "3× larger than anything seen in the history window". Build the `docs/METHOD.md` definition: remaining items (high end) > 3 × the total finished across the sample.
++2. **Saved scenarios (AC-26).** Kept in localStorage in this browser. A shared URL carries only the current scenario, not saved ones. AC-6 applies to the current scenario and its results only.
++3. **Compare chart (AC-26).** Each saved scenario keeps its own settings (history window, scope change), which may differ. A set may mix Question A and Question B, up to 3 in total. The chart shows one question type at a time, with a switch when both exist.
++4. **Date parsing (AC-4, AC-9).** Default format DD/MM/YYYY; the user can pick DD/MM/YYYY, MM/DD/YYYY or ISO.
++5. **Bad input rows.** Each CSV row is one completed item; rows are counted per week. Rows with an empty or unreadable date are skipped; the preview shows how many and which. They don't block the forecast. If no row has a readable date, there is no forecast, only a message saying why. In the weekly table only whole numbers ≥ 0 are accepted; anything else is flagged next to the cell and must be fixed.
+diff --git a/src/engine/prng.test.ts b/src/engine/prng.test.ts
+new file mode 100644
+index 0000000..bd3bad2
+--- /dev/null
++++ b/src/engine/prng.test.ts
+@@ -0,0 +1,128 @@
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { mulberry32, mixSeed, runStreams, randomInt, randomFloat, newSeed } from './prng.js';
++
++const take = (r: () => number, n: number) => Array.from({ length: n }, r);
++
++const isUint32 = (v: number) => Number.isInteger(v) && v >= 0 && v <= 4294967295;
++
++describe('prng acceptance (AC-2, AC-19)', () => {
++  afterEach(() => {
++    vi.restoreAllMocks();
++  });
++
++  it('AC-2/AC-19: same seed and run index always give identical week and range draws', () => {
++    for (const seed of [0, 1, 12345, 4294967295]) {
++      for (const run of [0, 1, 9999]) {
++        const a = runStreams(seed, run);
++        const b = runStreams(seed, run);
++        expect(take(a.weeks, 50)).toEqual(take(b.weeks, 50));
++        expect(take(a.ranges, 50)).toEqual(take(b.ranges, 50));
++      }
++    }
++  });
++
++  it('AC-19: a different seed changes the draws', () => {
++    expect(take(runStreams(1, 0).weeks, 20)).not.toEqual(take(runStreams(2, 0).weeks, 20));
++    expect(take(runStreams(1, 0).ranges, 20)).not.toEqual(take(runStreams(2, 0).ranges, 20));
++  });
++
++  it('seed 0 and seed 4294967295 are valid and reproducible', () => {
++    expect(take(mulberry32(0), 10)).toEqual(take(mulberry32(0), 10));
++    expect(take(mulberry32(4294967295), 10)).toEqual(take(mulberry32(4294967295), 10));
++    expect(take(mulberry32(0), 10)).not.toEqual(take(mulberry32(4294967295), 10));
++  });
++
++  it('mixSeed always returns a uint32, even for large or negative parts', () => {
++    for (const parts of [[0], [4294967295, 4294967295], [-1, 0], [1, 2, 3, 4, 5]]) {
++      expect(isUint32(mixSeed(...parts))).toBe(true);
++    }
++  });
++
++  it('week and range streams for the same run are not the same sequence', () => {
++    for (const run of [0, 1, 2, 100]) {
++      const s = runStreams(99, run);
++      expect(take(s.weeks, 20)).not.toEqual(take(s.ranges, 20));
++    }
++  });
++
++  it('randomInt includes both ends and returns min when min equals max', () => {
++    const r = mulberry32(11);
++    const seen = new Set<number>();
++    for (let i = 0; i < 2000; i++) seen.add(randomInt(r, 1, 3));
++    expect([...seen].sort()).toEqual([1, 2, 3]);
++    expect(randomInt(mulberry32(3), 7, 7)).toBe(7);
++  });
++
++  it('randomFloat stays within [min, max) for a range that does not start at 0', () => {
++    const r = mulberry32(21);
++    for (let i = 0; i < 1000; i++) {
++      const f = randomFloat(r, 10, 20);
++      expect(f >= 10 && f < 20).toBe(true);
++    }
++  });
++
++  it('newSeed uses Math.random and maps it onto the full uint32 range', () => {
++    const spy = vi.spyOn(Math, 'random');
++    spy.mockReturnValue(0);
++    expect(newSeed()).toBe(0);
++    spy.mockReturnValue(0.9999999999);
++    expect(newSeed()).toBe(4294967295);
++    expect(spy).toHaveBeenCalledTimes(2);
++  });
++
++  it('only newSeed touches Math.random: the seeded helpers never call it', () => {
++    const spy = vi.spyOn(Math, 'random');
++    const r = mulberry32(8);
++    take(r, 100);
++    mixSeed(1, 2, 3);
++    runStreams(5, 6);
++    randomInt(r, 0, 10);
++    randomFloat(r, 0, 1);
++    expect(spy).not.toHaveBeenCalled();
++  });
++});
++
++describe('prng', () => {
++  it('is reproducible for the same seed', () => {
++    expect(take(mulberry32(42), 20)).toEqual(take(mulberry32(42), 20));
++    expect(take(mulberry32(42), 5)).not.toEqual(take(mulberry32(43), 5));
++  });
++  it('outputs in [0,1)', () => {
++    for (const v of take(mulberry32(1), 1000)) {
++      expect(v).toBeGreaterThanOrEqual(0);
++      expect(v).toBeLessThan(1);
++    }
++  });
++  it('mixSeed returns uint32 and varies', () => {
++    const a = mixSeed(1, 2, 3);
++    expect(Number.isInteger(a) && a >= 0 && a <= 4294967295).toBe(true);
++    expect(mixSeed(1, 2, 3)).toBe(a);
++    expect(mixSeed(1, 3, 3)).not.toBe(a);
++  });
++  it('streams are deterministic, independent and per run', () => {
++    expect(take(runStreams(7, 0).weeks, 5)).toEqual(take(runStreams(7, 0).weeks, 5));
++    expect(take(runStreams(7, 0).weeks, 5)).not.toEqual(take(runStreams(7, 0).ranges, 5));
++    expect(take(runStreams(7, 0).weeks, 5)).not.toEqual(take(runStreams(7, 1).weeks, 5));
++    const c = runStreams(7, 3);
++    take(c.ranges, 50);
++    expect(take(c.weeks, 5)).toEqual(take(runStreams(7, 3).weeks, 5));
++  });
++  it('randomInt and randomFloat respect bounds', () => {
++    const r = mulberry32(5);
++    const seen = new Set<number>();
++    for (let i = 0; i < 500; i++) {
++      const v = randomInt(r, 3, 6);
++      seen.add(v);
++      expect(v >= 3 && v <= 6).toBe(true);
++      const f = randomFloat(r, 2, 4);
++      expect(f >= 2 && f < 4).toBe(true);
++    }
++    expect(seen.size).toBe(4);
++  });
++  it('newSeed is a uint32', () => {
++    for (let i = 0; i < 50; i++) {
++      const s = newSeed();
++      expect(Number.isInteger(s) && s >= 0 && s <= 4294967295).toBe(true);
++    }
++  });
++});
+diff --git a/src/engine/prng.ts b/src/engine/prng.ts
+new file mode 100644
+index 0000000..e8ab738
+--- /dev/null
++++ b/src/engine/prng.ts
+@@ -0,0 +1,64 @@
++/** Seedable PRNG (mulberry32). Math.random is used only in newSeed(). */
++export type Rng = () => number;
++
++const UINT32_MAX = 4294967295;
++
++export function toUint32(n: number): number {
++  return n >>> 0;
++}
++
++export function mulberry32(seed: number): Rng {
++  let a = toUint32(seed);
++  return () => {
++    a = (a + 0x6d2b79f5) >>> 0;
++    let t = a;
++    t = Math.imul(t ^ (t >>> 15), t | 1);
++    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
++    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
++  };
++}
++
++/** Mix several uint32 values into one uint32 (murmur3-style finalizer). */
++export function mixSeed(...parts: number[]): number {
++  let h = 0x9e3779b9;
++  for (const p of parts) {
++    h ^= toUint32(p);
++    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
++    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
++    h ^= h >>> 16;
++    h = toUint32(h);
++  }
++  return h >>> 0;
++}
++
++const WEEK_STREAM = 1;
++const RANGE_STREAM = 2;
++
++/** Stream for week picks, for one run. */
++export function weekPickStream(seed: number, runIndex: number): Rng {
++  return mulberry32(mixSeed(seed, runIndex, WEEK_STREAM));
++}
++
++/** Stream for item ranges and scope growth, for one run. */
++export function rangeStream(seed: number, runIndex: number): Rng {
++  return mulberry32(mixSeed(seed, runIndex, RANGE_STREAM));
++}
++
++export function runStreams(seed: number, runIndex: number): { weeks: Rng; ranges: Rng } {
++  return { weeks: weekPickStream(seed, runIndex), ranges: rangeStream(seed, runIndex) };
++}
++
++/** Integer in [min, max] inclusive. */
++export function randomInt(rng: Rng, min: number, max: number): number {
++  return min + Math.floor(rng() * (max - min + 1));
++}
++
++/** Float in [min, max). */
++export function randomFloat(rng: Rng, min = 0, max = 1): number {
++  return min + rng() * (max - min);
++}
++
++/** The only place Math.random is allowed. */
++export function newSeed(): number {
++  return Math.floor(Math.random() * (UINT32_MAX + 1));
++}

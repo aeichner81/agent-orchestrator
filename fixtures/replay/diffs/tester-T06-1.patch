@@ -1,0 +1,252 @@
+diff --git a/src/data/csv.test.ts b/src/data/csv.test.ts
+index 85d056b..791dd0b 100644
+--- a/src/data/csv.test.ts
++++ b/src/data/csv.test.ts
+@@ -1,5 +1,48 @@
+ import { describe, expect, it } from 'vitest';
+-import { csvToHistory, parseCsv, parseDate } from './csv.js';
++import {
++  DATE_FORMATS,
++  DEFAULT_DATE_FORMAT,
++  csvToHistory,
++  parseCsv,
++  parseDate,
++  type DateFormat,
++} from './csv.js';
++
++const DAY_MS = 86_400_000;
++/** Monday 2026-01-05, the first week used by the generated CSVs. */
++const FIRST_MONDAY = Date.UTC(2026, 0, 5);
++const TODAY = '2027-01-01';
++
++function pad(n: number): string {
++  return String(n).padStart(2, '0');
++}
++
++function formatDay(ms: number, format: DateFormat): string {
++  const d = new Date(ms);
++  const dd = pad(d.getUTCDate());
++  const mm = pad(d.getUTCMonth() + 1);
++  const yyyy = String(d.getUTCFullYear());
++  if (format === 'DD/MM/YYYY') return `${dd}/${mm}/${yyyy}`;
++  if (format === 'MM/DD/YYYY') return `${mm}/${dd}/${yyyy}`;
++  return `${yyyy}-${mm}-${dd}`;
++}
++
++function isoOf(ms: number): string {
++  return new Date(ms).toISOString().slice(0, 10);
++}
++
++/** CSV with one row per completed item: counts[w] items finished in week w (Mondays from 2026-01-05). */
++function weeklyCsv(counts: number[], format: DateFormat): string {
++  const lines = ['id,completed'];
++  let n = 0;
++  counts.forEach((count, w) => {
++    for (let k = 0; k < count; k++) {
++      const day = FIRST_MONDAY + (w * 7 + (k % 7)) * DAY_MS;
++      lines.push(`${++n},${formatDay(day, format)}`);
++    }
++  });
++  return lines.join('\r\n');
++}
+ 
+ describe('parseCsv', () => {
+   it('handles quotes, CRLF, header and trailing newline', () => {
+@@ -14,6 +57,18 @@ describe('parseCsv', () => {
+     expect(parseCsv('a\n"x\ny"').rows).toEqual([['x\ny']]);
+     expect(parseCsv('')).toEqual({ columns: [], rows: [] });
+   });
++  it('does not add a phantom row for a trailing newline', () => {
++    expect(parseCsv('a,b\n1,2\n').rows).toEqual([['1', '2']]);
++  });
++  it('gives the column names for the date-column picker (AC-9)', () => {
++    const r = parseCsv('id,title,completed\n1,x,05/01/2026');
++    expect(r.columns).toEqual(['id', 'title', 'completed']);
++    expect(r.rows).toEqual([['1', 'x', '05/01/2026']]);
++  });
++  it('strips a UTF-8 byte-order mark and trims header names', () => {
++    const r = parseCsv('﻿ id , completed \n1,05/01/2026');
++    expect(r.columns).toEqual(['id', 'completed']);
++  });
+ });
+ 
+ describe('parseDate', () => {
+@@ -26,6 +81,27 @@ describe('parseDate', () => {
+     expect(parseDate('2026-4-3', 'YYYY-MM-DD')).toBeNull();
+     expect(parseDate('hello', 'DD/MM/YYYY')).toBeNull();
+   });
++  it('defaults to DD/MM/YYYY and offers the three formats', () => {
++    expect(DEFAULT_DATE_FORMAT).toBe('DD/MM/YYYY');
++    expect(DATE_FORMATS).toEqual(['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']);
++  });
++  it('trims surrounding whitespace', () => {
++    expect(parseDate('  05/01/2026 ', 'DD/MM/YYYY')).toBe('2026-01-05');
++  });
++  it('checks leap years and month/day ranges', () => {
++    expect(parseDate('29/02/2024', 'DD/MM/YYYY')).toBe('2024-02-29');
++    expect(parseDate('29/02/2026', 'DD/MM/YYYY')).toBeNull();
++    expect(parseDate('2026-02-29', 'YYYY-MM-DD')).toBeNull();
++    expect(parseDate('31/04/2026', 'DD/MM/YYYY')).toBeNull();
++    expect(parseDate('00/01/2026', 'DD/MM/YYYY')).toBeNull();
++    expect(parseDate('05/13/2026', 'DD/MM/YYYY')).toBeNull();
++  });
++  it('rejects two-digit years, other separators and times', () => {
++    expect(parseDate('05/01/26', 'DD/MM/YYYY')).toBeNull();
++    expect(parseDate('05.01.2026', 'DD/MM/YYYY')).toBeNull();
++    expect(parseDate('2026-01-05T10:00', 'YYYY-MM-DD')).toBeNull();
++    expect(parseDate('2026/01/05', 'YYYY-MM-DD')).toBeNull();
++  });
+ });
+ 
+ describe('csvToHistory (AC-4, AC-9)', () => {
+@@ -50,6 +126,47 @@ describe('csvToHistory (AC-4, AC-9)', () => {
+     expect(r.history.every((w) => w.count === 10)).toBe(true);
+     expect(r.history[0]!.start).toBe('2026-01-05');
+   });
++
++  it('turns a 300-row DD/MM/YYYY CSV with varying weekly counts into the known weeks (AC-4)', () => {
++    // 30 weeks alternating 14 and 6 items: 15 × 14 + 15 × 6 = 300 rows.
++    const counts = Array.from({ length: 30 }, (_, w) => (w % 2 === 0 ? 14 : 6));
++    const csv = parseCsv(weeklyCsv(counts, 'DD/MM/YYYY'));
++    expect(csv.columns).toEqual(['id', 'completed']);
++    expect(csv.rows).toHaveLength(300);
++
++    const r = csvToHistory(csv, 1, 'DD/MM/YYYY', TODAY);
++    expect(r.error).toBeNull();
++    expect(r.skipped).toEqual([]);
++    expect(r.validCount).toBe(300);
++    expect(r.history.map((w) => w.count)).toEqual(counts);
++    expect(r.history.map((w) => w.start)).toEqual(
++      counts.map((_, w) => isoOf(FIRST_MONDAY + w * 7 * DAY_MS)),
++    );
++    expect(r.history[29]!.start).toBe('2026-07-27');
++  });
++
++  it('gives the same weekly counts for MM/DD/YYYY and ISO input of the same items', () => {
++    const counts = Array.from({ length: 30 }, (_, w) => (w % 2 === 0 ? 14 : 6));
++    const dd = csvToHistory(parseCsv(weeklyCsv(counts, 'DD/MM/YYYY')), 1, 'DD/MM/YYYY', TODAY);
++    const mdy = csvToHistory(parseCsv(weeklyCsv(counts, 'MM/DD/YYYY')), 1, 'MM/DD/YYYY', TODAY);
++    const iso = csvToHistory(parseCsv(weeklyCsv(counts, 'YYYY-MM-DD')), 1, 'YYYY-MM-DD', TODAY);
++    expect(mdy.history).toEqual(dd.history);
++    expect(iso.history).toEqual(dd.history);
++    expect(iso.history.map((w) => w.count)).toEqual(counts);
++  });
++
++  it('reads an ambiguous date differently depending on the chosen format (AC-9)', () => {
++    const csv = parseCsv('id,completed\n1,03/04/2026');
++    // DD/MM: 3 April 2026, in the week starting Monday 2026-03-30.
++    expect(csvToHistory(csv, 1, 'DD/MM/YYYY', TODAY).history).toEqual([
++      { start: '2026-03-30', count: 1 },
++    ]);
++    // MM/DD: 4 March 2026, in the week starting Monday 2026-03-02.
++    expect(csvToHistory(csv, 1, 'MM/DD/YYYY', TODAY).history).toEqual([
++      { start: '2026-03-02', count: 1 },
++    ]);
++  });
++
+   it('skips empty and invalid rows with row numbers', () => {
+     const csv = parseCsv('id,d\n1,05/01/2026\n2,\n3,99/01/2026\n4,06/01/2026');
+     const r = csvToHistory(csv, 1, 'DD/MM/YYYY', '2027-01-01');
+@@ -59,9 +176,102 @@ describe('csvToHistory (AC-4, AC-9)', () => {
+     ]);
+     expect(r.history).toEqual([{ start: '2026-01-05', count: 2 }]);
+   });
++
++  it('treats whitespace-only dates as empty and reports the raw value', () => {
++    const r = csvToHistory(parseCsv('id,d\n1,05/01/2026\n2,   \n'), 1, 'DD/MM/YYYY', TODAY);
++    expect(r.skipped).toEqual([{ row: 3, value: '   ', reason: 'empty' }]);
++    expect(r.validCount).toBe(1);
++  });
++
++  it('reports the row number as it appears in the file when a blank line precedes it', () => {
++    // File lines: 1 header, 2 valid, 3 blank, 4 empty date, 5 valid.
++    const csv = parseCsv('id,d\n1,05/01/2026\n\n2,\n3,06/01/2026');
++    const r = csvToHistory(csv, 1, 'DD/MM/YYYY', TODAY);
++    expect(r.skipped).toEqual([{ row: 4, value: '', reason: 'empty' }]);
++    expect(r.history).toEqual([{ start: '2026-01-05', count: 2 }]);
++  });
++
++  it('treats a row that is missing the date column as empty', () => {
++    const r = csvToHistory(parseCsv('id,d\n1\n2,05/01/2026'), 1, 'DD/MM/YYYY', TODAY);
++    expect(r.skipped).toEqual([{ row: 2, value: '', reason: 'empty' }]);
++    expect(r.validCount).toBe(1);
++  });
++
++  it('uses the chosen date column, not the first one', () => {
++    const csv = parseCsv('id,title,completed\n1,a,12/01/2026\n2,b,13/01/2026');
++    const r = csvToHistory(csv, 2, 'DD/MM/YYYY', TODAY);
++    expect(r.history).toEqual([{ start: '2026-01-12', count: 2 }]);
++  });
++
++  it('accepts a date in quotes', () => {
++    const r = csvToHistory(parseCsv('id,d\n1,"05/01/2026"'), 1, 'DD/MM/YYYY', TODAY);
++    expect(r.history).toEqual([{ start: '2026-01-05', count: 1 }]);
++  });
++
++  it('counts each row as one item, so duplicate dates add up', () => {
++    const r = csvToHistory(parseCsv('id,d\n1,05/01/2026\n2,05/01/2026\n3,05/01/2026'), 1, 'DD/MM/YYYY', TODAY);
++    expect(r.history).toEqual([{ start: '2026-01-05', count: 3 }]);
++    expect(r.validCount).toBe(3);
++  });
++
++  it('weeks start on Monday: a Sunday and the Monday after fall in different weeks', () => {
++    // 2026-01-04 is a Sunday (week of 2025-12-29); 2026-01-05 is a Monday.
++    const r = csvToHistory(parseCsv('id,d\n1,04/01/2026\n2,05/01/2026'), 1, 'DD/MM/YYYY', TODAY);
++    expect(r.history).toEqual([
++      { start: '2025-12-29', count: 1 },
++      { start: '2026-01-05', count: 1 },
++    ]);
++  });
++
++  it('includes weeks with no completions between busy weeks as zero', () => {
++    const r = csvToHistory(parseCsv('id,d\n1,05/01/2026\n2,26/01/2026'), 1, 'DD/MM/YYYY', TODAY);
++    expect(r.history).toEqual([
++      { start: '2026-01-05', count: 1 },
++      { start: '2026-01-12', count: 0 },
++      { start: '2026-01-19', count: 0 },
++      { start: '2026-01-26', count: 1 },
++    ]);
++  });
++
++  it('parses ISO YYYY-MM-DD dates from a whole CSV', () => {
++    const r = csvToHistory(parseCsv('id,d\n1,2026-01-05\n2,2026-01-06\n3,2026-01-12'), 1, 'YYYY-MM-DD', TODAY);
++    expect(r.skipped).toEqual([]);
++    expect(r.history).toEqual([
++      { start: '2026-01-05', count: 2 },
++      { start: '2026-01-12', count: 1 },
++    ]);
++  });
++
++  it('skips dates that are invalid in the chosen format only', () => {
++    // 01/13/2026 is not a valid DD/MM date; in MM/DD it is valid.
++    const csv = parseCsv('id,d\n1,01/13/2026');
++    const dd = csvToHistory(csv, 1, 'DD/MM/YYYY', TODAY);
++    expect(dd.skipped).toEqual([{ row: 2, value: '01/13/2026', reason: 'invalid' }]);
++    expect(dd.error).toMatch(/no row has a readable date/i);
++    const mdy = csvToHistory(csv, 1, 'MM/DD/YYYY', TODAY);
++    expect(mdy.skipped).toEqual([]);
++    // 13 January 2026 is a Tuesday, in the week starting Monday 2026-01-12.
++    expect(mdy.history).toEqual([{ start: '2026-01-12', count: 1 }]);
++  });
++
+   it('returns an error when no date is valid', () => {
+     const r = csvToHistory(parseCsv('d\nx\n'), 0, 'YYYY-MM-DD', '2027-01-01');
+     expect(r.history).toEqual([]);
+     expect(r.error).toMatch(/no row has a readable date/i);
+   });
++
++  it('returns an error naming the format when every date is empty or invalid', () => {
++    const r = csvToHistory(parseCsv('id,d\n1,\n2,31/02/2026'), 1, 'MM/DD/YYYY', TODAY);
++    expect(r.history).toEqual([]);
++    expect(r.validCount).toBe(0);
++    expect(r.skipped.map((s) => s.reason)).toEqual(['empty', 'invalid']);
++    expect(r.error).toMatch(/no row has a readable date/i);
++    expect(r.error).toContain('MM/DD/YYYY');
++  });
++
++  it('returns an error when the CSV has a header and no data rows', () => {
++    const r = csvToHistory(parseCsv('id,d'), 1, 'DD/MM/YYYY', TODAY);
++    expect(r.history).toEqual([]);
++    expect(r.error).not.toBeNull();
++  });
+ });

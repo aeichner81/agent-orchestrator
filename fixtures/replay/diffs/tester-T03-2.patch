@@ -1,0 +1,13 @@
+diff --git a/src/engine/simulate.test.ts b/src/engine/simulate.test.ts
+index a6f2915..c261c31 100644
+--- a/src/engine/simulate.test.ts
++++ b/src/engine/simulate.test.ts
+@@ -160,7 +160,7 @@ describe('simulateA', () => {
+       seed: 1,
+       growth: { low: 5, high: 15 },
+     });
+-    expect(performance.now() - t).toBeLessThan(800);
++    expect(performance.now() - t).toBeLessThan(500);
+   });
+ });
+ 

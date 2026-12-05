@@ -1,0 +1,29 @@
+diff --git a/src/styles/print.test.ts b/src/styles/print.test.ts
+index 92ebd67..062c62f 100644
+--- a/src/styles/print.test.ts
++++ b/src/styles/print.test.ts
+@@ -28,7 +28,7 @@ const printBlock = blockAfter(print, '@media print');
+ function hideSelectors(): string {
+   const m = printBlock.match(/([^{}]+)\{\s*display:\s*none\s*!important;?\s*\}/);
+   if (!m) throw new Error('no display:none rule inside @media print');
+-  return m[1];
++  return m[1] as string;
+ }
+ 
+ describe('AC-25: printing gives a print-friendly view', () => {
+diff --git a/src/styles/theme.test.ts b/src/styles/theme.test.ts
+index 3dc5ca8..c860444 100644
+--- a/src/styles/theme.test.ts
++++ b/src/styles/theme.test.ts
+@@ -55,8 +55,9 @@ function luminance(hex: string): number {
+ 
+ /** WCAG contrast ratio between two hex colours. */
+ function contrast(a: string, b: string): number {
+-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+-  return (hi + 0.05) / (lo + 0.05);
++  const la = luminance(a);
++  const lb = luminance(b);
++  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+ }
+ 
+ /** Hue in degrees (0–360) of a hex colour. */

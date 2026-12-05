@@ -1,0 +1,72 @@
+diff --git a/src/data/demos.test.ts b/src/data/demos.test.ts
+new file mode 100644
+index 0000000..25dbbb4
+--- /dev/null
++++ b/src/data/demos.test.ts
+@@ -0,0 +1,32 @@
++import { describe, expect, it } from 'vitest';
++import { DEMO_DATASETS } from './demos.js';
++import { healthChecks } from '../engine/health.js';
++
++const get = (id: string) => DEMO_DATASETS.find((d) => d.id === id)!;
++const codes = (weeks: number[]) => healthChecks({ sample: weeks, remainingHigh: 10 }).map((w) => w.code);
++
++describe('demo datasets (AC-11, AC-20)', () => {
++  it('has three named datasets of whole non-negative numbers', () => {
++    expect(DEMO_DATASETS.map((d) => d.name)).toEqual(['Steady Squad', 'Rollercoaster Team', 'New Process Team']);
++    for (const d of DEMO_DATASETS) {
++      expect(d.weeks.every((w) => Number.isInteger(w) && w >= 0)).toBe(true);
++    }
++  });
++  it('Steady Squad: 20 weeks between 3 and 7, no warnings', () => {
++    const w = get('steady-squad').weeks;
++    expect(w).toHaveLength(20);
++    expect(w.every((x) => x >= 3 && x <= 7)).toBe(true);
++    expect(codes(w)).toEqual([]);
++  });
++  it('Rollercoaster Team: at least 25% zero weeks and warns', () => {
++    const w = get('rollercoaster-team').weeks;
++    expect(w.filter((x) => x === 0).length / w.length).toBeGreaterThanOrEqual(0.25);
++    expect(codes(w)).toContain('many-zero-weeks');
++  });
++  it('New Process Team: higher after week 10 and warns of process change', () => {
++    const w = get('new-process-team').weeks;
++    const avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
++    expect(avg(w.slice(10))).toBeGreaterThan(2 * avg(w.slice(0, 10)));
++    expect(codes(w)).toContain('process-change');
++  });
++});
+diff --git a/src/data/demos.ts b/src/data/demos.ts
+new file mode 100644
+index 0000000..b028cf2
+--- /dev/null
++++ b/src/data/demos.ts
+@@ -0,0 +1,28 @@
++export interface DemoDataset {
++  id: string;
++  name: string;
++  description: string;
++  /** Items finished per week, oldest first. Entirely fictional. */
++  weeks: number[];
++}
++
++export const DEMO_DATASETS: DemoDataset[] = [
++  {
++    id: 'steady-squad',
++    name: 'Steady Squad',
++    description: 'Fictional team with stable throughput: 3 to 7 items a week.',
++    weeks: [5, 4, 6, 5, 3, 5, 7, 4, 5, 6, 5, 4, 6, 5, 3, 5, 6, 4, 5, 7],
++  },
++  {
++    id: 'rollercoaster-team',
++    name: 'Rollercoaster Team',
++    description: 'Fictional team with volatile throughput and several zero weeks.',
++    weeks: [0, 9, 2, 0, 12, 1, 0, 8, 0, 14, 3, 0, 10, 0, 6, 1, 0, 11, 2, 7],
++  },
++  {
++    id: 'new-process-team',
++    name: 'New Process Team',
++    description: 'Fictional team whose throughput rose clearly after week 10.',
++    weeks: [3, 2, 4, 3, 2, 3, 4, 3, 2, 3, 8, 9, 7, 10, 8, 9, 8, 7, 9, 8],
++  },
++];

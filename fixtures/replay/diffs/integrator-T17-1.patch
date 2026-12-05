@@ -1,0 +1,738 @@
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index 134a095..232ec67 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { App } from './App.js';
+ import { DEMO_DATASETS } from './data/demos.js';
++import { STORAGE_KEY } from './state/savedScenarios.js';
+ import { scenarioFromHash } from './state/urlCodec.js';
+ import { handleRequest } from './worker/forecast.worker.js';
+ import type { ForecastJob, ForecastRunner } from './worker/forecastClient.js';
+@@ -65,6 +66,33 @@ describe('App', () => {
+     expect(screen.getByRole('heading', { name: 'When Will It Be Done?' })).toBeTruthy();
+   });
+ 
++  it('shows the compare panel and can save the current forecast (AC-26)', async () => {
++    localStorage.clear();
++    const { runner, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    expect(screen.getByRole('region', { name: 'Compare scenarios' })).toBeTruthy();
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await settle();
++    await sentence();
++    fireEvent.change(screen.getByLabelText('Scenario name'), { target: { value: 'Steady' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Save current scenario' }));
++    expect(screen.getByLabelText('Name of saved scenario Steady')).toBeTruthy();
++    expect(screen.getByRole('img', { name: /Completion week/ })).toBeTruthy();
++    // Wired to the current scenario and its results: the saved entry holds this demo's history and percentiles.
++    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as {
++      name: string;
++      question: string;
++      scenario: { history: { count: number }[] };
++      percentiles: { percentile: number; value: number }[];
++    }[];
++    expect(saved).toHaveLength(1);
++    expect(saved[0]!.name).toBe('Steady');
++    expect(saved[0]!.question).toBe('A');
++    expect(saved[0]!.scenario.history.map((w) => w.count)).toEqual(STEADY);
++    expect(saved[0]!.percentiles.map((p) => p.percentile)).toEqual([50, 70, 85, 95]);
++    localStorage.clear();
++  });
++
+   it('forecasts from a demo dataset and shows the run chart (AC-12)', async () => {
+     const { runner, jobs, settle } = makeRunner();
+     render(<App runner={runner} today={TODAY} />);
+diff --git a/src/App.tsx b/src/App.tsx
+index cf3b9c0..0e553f2 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,4 +1,5 @@
+ import { useEffect, useMemo, useReducer, useState } from 'react';
++import { ComparePanel } from './components/ComparePanel.js';
+ import { CsvImport } from './components/CsvImport.js';
+ import { DemoPicker } from './components/DemoPicker.js';
+ import { QuestionForm } from './components/QuestionForm.js';
+@@ -203,6 +204,11 @@ export function App({ runner, today }: AppProps = {}) {
+         />
+         {forecast.result && <ShareBar scenario={scenario} result={forecast.result} warnings={warnings} />}
+       </section>
++
++      <section className={styles.section}>
++        <h2>Compare scenarios</h2>
++        <ComparePanel scenario={scenario} result={forecast.result} />
++      </section>
+     </main>
+   );
+ }
+diff --git a/src/components/ComparePanel.module.css b/src/components/ComparePanel.module.css
+new file mode 100644
+index 0000000..1600b09
+--- /dev/null
++++ b/src/components/ComparePanel.module.css
+@@ -0,0 +1,23 @@
++.panel { margin: 1rem 0; }
++.hint { color: var(--text-muted); margin: 0.4rem 0; }
++.saveRow { display: flex; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; }
++.saveRow label { display: flex; flex-direction: column; gap: 0.2rem; }
++.alert { background: var(--surface); border: 1px solid var(--border); padding: 0.6rem 1rem; }
++.list { list-style: none; padding: 0; margin: 1rem 0; display: grid; gap: 0.5rem; }
++.row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
++.kind { color: var(--text-muted); font-size: 0.9rem; }
++.figure { margin: 1rem 0; }
++.switch { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; }
++.switch button[aria-pressed='true'] { background: var(--chart-accent); color: var(--surface); }
++.svg { width: 100%; height: auto; max-width: 40rem; }
++.axis { stroke: var(--chart-grid); }
++.tick { fill: var(--text-muted); font-size: 10px; }
++.line { stroke: currentColor; stroke-width: 2; }
++.dot { fill: currentColor; }
++.lineLabel { fill: currentColor; font-size: 10px; }
++.muted { color: var(--chart-muted-1); }
++.muted .line { stroke-width: 1.5; }
++.hot { color: var(--chart-accent); }
++.hot .line { stroke-width: 3.5; }
++.hot .lineLabel { font-weight: 700; }
++.legend { color: var(--text-muted); font-size: 0.9rem; }
+diff --git a/src/components/ComparePanel.test.tsx b/src/components/ComparePanel.test.tsx
+new file mode 100644
+index 0000000..00ff1b7
+--- /dev/null
++++ b/src/components/ComparePanel.test.tsx
+@@ -0,0 +1,157 @@
++// @vitest-environment jsdom
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
++import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { simulateA, simulateB } from '../engine/simulate.js';
++import { defaultScenario } from '../state/scenario.js';
++import { loadScenarios } from '../state/savedScenarios.js';
++import { CAPPED_TEXT, formatDate } from './format.js';
++import { ComparePanel } from './ComparePanel.js';
++
++const resA = simulateA({ sample: [3, 4, 5, 2], startDate: '2026-06-01', seed: 1, remaining: 30, runs: 500 });
++const resB = simulateB({ sample: [3, 4, 5, 2], startDate: '2026-06-01', targetDate: '2026-09-01', seed: 1, runs: 500 });
++const scenA = defaultScenario();
++const scenB = { ...defaultScenario(), question: 'B' as const };
++
++beforeEach(() => localStorage.clear());
++afterEach(cleanup);
++
++function save(name: string) {
++  fireEvent.change(screen.getByLabelText('Scenario name'), { target: { value: name } });
++  fireEvent.click(screen.getByRole('button', { name: 'Save current scenario' }));
++}
++
++describe('ComparePanel', () => {
++  it('disables saving without a forecast', () => {
++    render(<ComparePanel scenario={scenA} result={null} />);
++    expect((screen.getByRole('button', { name: 'Save current scenario' }) as HTMLButtonElement).disabled).toBe(true);
++  });
++
++  it('saves, persists across remounts, renames and deletes', () => {
++    const { unmount } = render(<ComparePanel scenario={scenA} result={resA} />);
++    save('Base');
++    expect(loadScenarios()).toHaveLength(1);
++    unmount();
++    render(<ComparePanel scenario={scenA} result={resA} />);
++    const input = screen.getByLabelText('Name of saved scenario Base');
++    fireEvent.change(input, { target: { value: 'Plan' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Rename Base' }));
++    expect(loadScenarios()[0]!.name).toBe('Plan');
++    fireEvent.click(screen.getByRole('button', { name: 'Delete Plan' }));
++    expect(loadScenarios()).toHaveLength(0);
++  });
++
++  it('refuses a fourth scenario with a message', () => {
++    render(<ComparePanel scenario={scenA} result={resA} />);
++    save('One');
++    save('Two');
++    save('Three');
++    expect(screen.queryByRole('alert')).toBeNull();
++    save('Four');
++    expect(screen.getByRole('alert').textContent).toMatch(/up to 3/);
++    expect(loadScenarios()).toHaveLength(3);
++  });
++
++  it('draws four percentile lines with 85 highlighted, and a data table', () => {
++    render(<ComparePanel scenario={scenA} result={resA} />);
++    save('One');
++    save('Two');
++    expect(screen.getByRole('img', { name: /Completion week/ })).toBeTruthy();
++    for (const p of [50, 70, 95]) expect(screen.getByTestId(`line-${p}`)).toBeTruthy();
++    expect(screen.getByTestId('line-85')).toBeTruthy();
++    const table = screen.getByRole('table', { hidden: true });
++    expect(within(table).getAllByRole('row', { hidden: true })).toHaveLength(3);
++  });
++
++  it('shows one question at a time, with a switch only when both are saved', () => {
++    const { rerender } = render(<ComparePanel scenario={scenA} result={resA} />);
++    save('Alpha');
++    expect(screen.queryByRole('group', { name: 'Question to compare' })).toBeNull();
++    rerender(<ComparePanel scenario={scenB} result={resB} />);
++    save('Beta');
++    const sw = screen.getByRole('group', { name: 'Question to compare' });
++    const [btnA, btnB] = within(sw).getAllByRole('button');
++    expect(btnA!.getAttribute('aria-pressed')).toBe('true');
++    expect(screen.getByRole('img', { name: /Completion week/ })).toBeTruthy();
++    expect(screen.getByRole('cell', { name: 'Alpha', hidden: true })).toBeTruthy();
++    expect(screen.queryByRole('cell', { name: 'Beta', hidden: true })).toBeNull();
++    fireEvent.click(btnB!);
++    expect(screen.getByRole('img', { name: /Items completed/ })).toBeTruthy();
++    expect(screen.getByRole('cell', { name: 'Beta', hidden: true })).toBeTruthy();
++    expect(screen.queryByRole('cell', { name: 'Alpha', hidden: true })).toBeNull();
++  });
++
++  it('puts three scenarios on one chart, with a point per scenario on each line (AC-26)', () => {
++    const { container } = render(<ComparePanel scenario={scenA} result={resA} />);
++    save('One');
++    save('Two');
++    save('Three');
++    expect(screen.getByRole('img', { name: /Completion week/ })).toBeTruthy();
++    for (const p of [50, 70, 85, 95]) {
++      const id = p === 85 ? 'line-85' : `line-${p}`;
++      expect(container.querySelector(`[data-testid="${id}"]`)!.querySelectorAll('circle').length).toBe(3);
++    }
++    save('Four');
++    expect(screen.getByRole('alert').textContent).toMatch(/up to 3/);
++    expect(container.querySelector('[data-testid="line-85"]')!.querySelectorAll('circle').length).toBe(3);
++  });
++
++  it('the data table shows the same values as the saved percentiles (AC-28)', () => {
++    render(<ComparePanel scenario={scenA} result={resA} />);
++    save('One');
++    const expected = [50, 70, 85, 95].map((p) => {
++      const v = resA.rows.find((r) => r.percentile === p)!.value as { date: string | null; capped: boolean };
++      return v.capped || !v.date ? CAPPED_TEXT : formatDate(v.date);
++    });
++    const rows = screen.getAllByRole('row', { hidden: true });
++    expect(Array.from(rows[0]!.querySelectorAll('th')).map((th) => th.textContent)).toEqual([
++      'Scenario',
++      '50%',
++      '70%',
++      '85%',
++      '95%',
++    ]);
++    const dataRow = rows.find((r) => r.querySelector('td')?.textContent === 'One')!;
++    expect(Array.from(dataRow.querySelectorAll('td')).map((td) => td.textContent)).toEqual(['One', ...expected]);
++  });
++
++  it('a scenario can be renamed from the keyboard with Enter (AC-29)', () => {
++    render(<ComparePanel scenario={scenA} result={resA} />);
++    save('Draft');
++    const input = screen.getByLabelText('Name of saved scenario Draft');
++    fireEvent.change(input, { target: { value: 'Final' } });
++    fireEvent.keyDown(input, { key: 'Enter' });
++    expect(loadScenarios()[0]!.name).toBe('Final');
++  });
++
++  it('every text box has an accessible name, and the controls are buttons (AC-29)', () => {
++    const { rerender } = render(<ComparePanel scenario={scenA} result={resA} />);
++    save('Alpha');
++    rerender(<ComparePanel scenario={scenB} result={resB} />);
++    save('Beta');
++    for (const box of screen.getAllByRole('textbox')) {
++      const named = box.getAttribute('aria-label') || (box as HTMLInputElement).labels?.length;
++      expect(named, box.outerHTML).toBeTruthy();
++    }
++    expect(screen.getByRole('button', { name: 'Save current scenario' }).tagName).toBe('BUTTON');
++    const sw = screen.getByRole('group', { name: 'Question to compare' });
++    for (const b of within(sw).getAllByRole('button')) expect(b.tagName).toBe('BUTTON');
++  });
++
++  it('the 85% line is the highlighted one and the others are muted (AC-30)', () => {
++    render(<ComparePanel scenario={scenA} result={resA} />);
++    save('One');
++    expect(screen.getByTestId('line-85').getAttribute('class')).toMatch(/hot/);
++    for (const p of [50, 70, 95]) {
++      const cls = screen.getByTestId(`line-${p}`).getAttribute('class') ?? '';
++      expect(cls).toMatch(/muted/);
++      expect(cls).not.toMatch(/hot/);
++    }
++    // jsdom gives import.meta.url an http scheme, so resolve from the project root (where npm test runs).
++    const css = readFileSync(resolve(process.cwd(), 'src/components/ComparePanel.module.css'), 'utf8');
++    expect(css).toMatch(/\.hot\s*\{[^}]*color:\s*var\(--chart-accent\)/);
++    expect(css).toMatch(/\.muted\s*\{[^}]*color:\s*var\(--chart-muted-1\)/);
++    expect(css).toMatch(/\.line\s*\{[^}]*stroke:\s*currentColor/);
++  });
++});
+diff --git a/src/components/ComparePanel.tsx b/src/components/ComparePanel.tsx
+new file mode 100644
+index 0000000..faa2d94
+--- /dev/null
++++ b/src/components/ComparePanel.tsx
+@@ -0,0 +1,216 @@
++import { useState } from 'react';
++import type { Question, Scenario } from '../state/scenario.js';
++import {
++  MAX_SAVED,
++  SHOWN_PERCENTILES,
++  deleteScenario,
++  loadScenarios,
++  percentilesFromResult,
++  renameScenario,
++  saveScenario,
++} from '../state/savedScenarios.js';
++import type { SavedPercentile, SavedScenario } from '../state/savedScenarios.js';
++import type { ForecastResult } from '../worker/forecastClient.js';
++import { DataTable } from './DataTable.js';
++import { CAPPED_TEXT, formatDate } from './format.js';
++import styles from './ComparePanel.module.css';
++
++export interface ComparePanelProps {
++  scenario: Scenario;
++  result: ForecastResult | null;
++  /** Defaults to localStorage. */
++  storage?: Storage;
++}
++
++const W = 640;
++const H = 280;
++const PAD = { l: 48, r: 48, t: 16, b: 40 };
++
++function cellText(kind: Question, p: SavedPercentile): string {
++  if (kind === 'B') return `At least ${p.value} items`;
++  return p.capped || !p.date ? CAPPED_TEXT : formatDate(p.date);
++}
++
++function CompareChart({ kind, items }: { kind: Question; items: SavedScenario[] }) {
++  const title =
++    kind === 'A'
++      ? 'Completion week at each percentile, by saved scenario'
++      : 'Items completed at each percentile, by saved scenario';
++  const values = items.flatMap((s) => s.percentiles.map((p) => p.value));
++  const lo = Math.min(...values);
++  const hi = Math.max(...values);
++  const min = Math.max(0, lo - (hi - lo) * 0.1);
++  const max = hi === min ? hi + 1 : hi + (hi - min) * 0.1;
++  const x = (i: number) =>
++    items.length === 1 ? (PAD.l + W - PAD.r) / 2 : PAD.l + ((W - PAD.l - PAD.r) * i) / (items.length - 1);
++  const y = (v: number) => H - PAD.b - ((H - PAD.t - PAD.b) * (v - min)) / (max - min);
++  const valueOf = (s: SavedScenario, p: number) => s.percentiles.find((q) => q.percentile === p)?.value ?? 0;
++  const ticks = [min, (min + max) / 2, max].map((v) => Math.round(v));
++  const unit = kind === 'A' ? 'weeks' : 'items';
++  return (
++    <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={title} className={styles.svg}>
++      <title>{title}</title>
++      <line x1={PAD.l} x2={PAD.l} y1={PAD.t} y2={H - PAD.b} className={styles.axis} />
++      <line x1={PAD.l} x2={W - PAD.r} y1={H - PAD.b} y2={H - PAD.b} className={styles.axis} />
++      {ticks.map((t, i) => (
++        <text key={i} x={PAD.l - 6} y={y(t) + 3} textAnchor="end" className={styles.tick}>
++          {t}
++        </text>
++      ))}
++      <text x={4} y={PAD.t} className={styles.tick}>
++        {unit}
++      </text>
++      {items.map((s, i) => (
++        <text key={s.id} x={x(i)} y={H - PAD.b + 16} textAnchor="middle" className={styles.tick}>
++          {s.name}
++        </text>
++      ))}
++      {SHOWN_PERCENTILES.map((p) => {
++        const hot = p === 85;
++        const pts = items.map((s, i) => `${x(i)},${y(valueOf(s, p))}`);
++        return (
++          <g key={p} data-testid={hot ? 'line-85' : `line-${p}`} className={hot ? styles.hot : styles.muted}>
++            {items.length > 1 && <polyline points={pts.join(' ')} fill="none" className={styles.line} />}
++            {items.map((s, i) => (
++              <circle key={s.id} cx={x(i)} cy={y(valueOf(s, p))} r={hot ? 4 : 3} className={styles.dot}>
++                <title>{`${s.name}, ${p}%: ${valueOf(s, p)} ${unit}`}</title>
++              </circle>
++            ))}
++            <text x={W - PAD.r + 6} y={y(valueOf(items[items.length - 1]!, p)) + 3} className={styles.lineLabel}>
++              {p}%
++            </text>
++          </g>
++        );
++      })}
++    </svg>
++  );
++}
++
++function SavedRow({
++  item,
++  onRename,
++  onDelete,
++}: {
++  item: SavedScenario;
++  onRename: (id: string, name: string) => void;
++  onDelete: (id: string) => void;
++}) {
++  const [draft, setDraft] = useState(item.name);
++  const commit = () => {
++    onRename(item.id, draft);
++    if (!draft.trim()) setDraft(item.name);
++  };
++  return (
++    <li className={styles.row}>
++      <input
++        type="text"
++        aria-label={`Name of saved scenario ${item.name}`}
++        value={draft}
++        onChange={(e) => setDraft(e.target.value)}
++        onBlur={commit}
++        onKeyDown={(e) => {
++          if (e.key === 'Enter') commit();
++        }}
++      />
++      <span className={styles.kind}>Question {item.question}</span>
++      <button type="button" aria-label={`Rename ${item.name}`} onClick={commit} disabled={draft.trim() === item.name || !draft.trim()}>
++        Rename
++      </button>
++      <button type="button" aria-label={`Delete ${item.name}`} onClick={() => onDelete(item.id)}>
++        Delete
++      </button>
++    </li>
++  );
++}
++
++export function ComparePanel({ scenario, result, storage }: ComparePanelProps) {
++  const [saved, setSaved] = useState<SavedScenario[]>(() => loadScenarios(storage));
++  const [name, setName] = useState('');
++  const [message, setMessage] = useState<string | null>(null);
++  const [view, setView] = useState<Question>('A');
++
++  const hasA = saved.some((s) => s.question === 'A');
++  const hasB = saved.some((s) => s.question === 'B');
++  const shown: Question | null = hasA && hasB ? view : hasA ? 'A' : hasB ? 'B' : null;
++  const items = shown ? saved.filter((s) => s.question === shown) : [];
++  const canSave = percentilesFromResult(result) !== null;
++
++  const save = () => {
++    const out = saveScenario(name, scenario, result, storage);
++    if (out.ok) {
++      setSaved(out.list);
++      setName('');
++      setMessage(null);
++    } else {
++      setMessage(out.message);
++    }
++  };
++
++  return (
++    <section aria-label="Compare scenarios" className={styles.panel}>
++      <p className={styles.hint}>
++        Save up to {MAX_SAVED} scenarios in this browser, then compare their percentiles side by side.
++      </p>
++      <div className={styles.saveRow}>
++        <label>
++          Scenario name
++          <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
++        </label>
++        <button type="button" onClick={save} disabled={!canSave}>
++          Save current scenario
++        </button>
++      </div>
++      {!canSave && <p className={styles.hint}>Run a forecast first, then you can save it.</p>}
++      {message && (
++        <p role="alert" className={styles.alert}>
++          {message}
++        </p>
++      )}
++
++      {saved.length > 0 && (
++        <ul className={styles.list} aria-label="Saved scenarios">
++          {saved.map((s) => (
++            <SavedRow
++              key={s.id}
++              item={s}
++              onRename={(id, n) => setSaved(renameScenario(id, n, storage))}
++              onDelete={(id) => {
++                setSaved(deleteScenario(id, storage));
++                setMessage(null);
++              }}
++            />
++          ))}
++        </ul>
++      )}
++
++      {shown && (
++        <figure className={styles.figure}>
++          {hasA && hasB && (
++            <div role="group" aria-label="Question to compare" className={styles.switch}>
++              {(['A', 'B'] as const).map((q) => (
++                <button key={q} type="button" aria-pressed={shown === q} onClick={() => setView(q)}>
++                  {q === 'A' ? 'Question A: when' : 'Question B: how many'}
++                </button>
++              ))}
++            </div>
++          )}
++          <CompareChart kind={shown} items={items} />
++          <figcaption className={styles.legend}>
++            Showing Question {shown}. The 85% line is highlighted; 50%, 70% and 95% are muted.
++          </figcaption>
++          <DataTable
++            caption={`Percentiles for saved scenarios, Question ${shown}`}
++            columns={['Scenario', ...SHOWN_PERCENTILES.map((p) => `${p}%`)]}
++            rows={items.map((s) => [
++              s.name,
++              ...SHOWN_PERCENTILES.map((p) => {
++                const q = s.percentiles.find((x) => x.percentile === p);
++                return q ? cellText(shown, q) : '';
++              }),
++            ])}
++          />
++        </figure>
++      )}
++    </section>
++  );
++}
+diff --git a/src/state/savedScenarios.test.ts b/src/state/savedScenarios.test.ts
+new file mode 100644
+index 0000000..e1ba9ab
+--- /dev/null
++++ b/src/state/savedScenarios.test.ts
+@@ -0,0 +1,109 @@
++import { describe, expect, it } from 'vitest';
++import { simulateA, simulateB } from '../engine/simulate.js';
++import { defaultScenario } from './scenario.js';
++import {
++  LIMIT_MESSAGE,
++  STORAGE_KEY,
++  deleteScenario,
++  loadScenarios,
++  renameScenario,
++  saveScenario,
++} from './savedScenarios.js';
++
++function fakeStorage(): Storage {
++  const m = new Map<string, string>();
++  return {
++    get length() {
++      return m.size;
++    },
++    clear: () => m.clear(),
++    getItem: (k) => m.get(k) ?? null,
++    key: (i) => [...m.keys()][i] ?? null,
++    removeItem: (k) => void m.delete(k),
++    setItem: (k, v) => void m.set(k, v),
++  };
++}
++
++const resA = simulateA({ sample: [3, 4, 5, 2], startDate: '2026-06-01', seed: 1, remaining: 30, runs: 500 });
++const resB = simulateB({ sample: [3, 4, 5, 2], startDate: '2026-06-01', targetDate: '2026-09-01', seed: 1, runs: 500 });
++
++describe('savedScenarios', () => {
++  it('saves a scenario with its settings and percentiles, and reloads it', () => {
++    const s = fakeStorage();
++    const sc = { ...defaultScenario(), seed: 99, scopeLow: 5, scopeHigh: 10 };
++    const out = saveScenario('Base', sc, resA, s);
++    expect(out.ok).toBe(true);
++    const list = loadScenarios(s);
++    expect(list).toHaveLength(1);
++    expect(list[0]!.name).toBe('Base');
++    expect(list[0]!.scenario.seed).toBe(99);
++    expect(list[0]!.scenario.scopeHigh).toBe(10);
++    expect(list[0]!.percentiles.map((p) => p.percentile)).toEqual([50, 70, 85, 95]);
++    expect(list[0]!.question).toBe('A');
++  });
++
++  it('refuses a fourth scenario with a message and keeps the first three', () => {
++    const s = fakeStorage();
++    for (let i = 0; i < 3; i++) expect(saveScenario(`S${i}`, defaultScenario(), resA, s).ok).toBe(true);
++    const out = saveScenario('S3', defaultScenario(), resA, s);
++    expect(out).toEqual({ ok: false, message: LIMIT_MESSAGE });
++    expect(loadScenarios(s).map((x) => x.name)).toEqual(['S0', 'S1', 'S2']);
++  });
++
++  it('renames and deletes, and a deleted slot can be reused', () => {
++    const s = fakeStorage();
++    saveScenario('One', defaultScenario(), resA, s);
++    saveScenario('Two', defaultScenario(), resA, s);
++    const [one] = loadScenarios(s);
++    expect(renameScenario(one!.id, '  Renamed ', s)[0]!.name).toBe('Renamed');
++    expect(renameScenario(one!.id, '   ', s)[0]!.name).toBe('Renamed');
++    expect(deleteScenario(one!.id, s).map((x) => x.name)).toEqual(['Two']);
++    expect(loadScenarios(s).map((x) => x.name)).toEqual(['Two']);
++    expect(saveScenario('Three', defaultScenario(), resA, s).ok).toBe(true);
++  });
++
++  it('keeps ids unique and can mix A and B', () => {
++    const s = fakeStorage();
++    saveScenario('A', defaultScenario(), resA, s);
++    saveScenario('B', { ...defaultScenario(), question: 'B' }, resB, s);
++    const list = loadScenarios(s);
++    expect(new Set(list.map((x) => x.id)).size).toBe(2);
++    expect(list.map((x) => x.question)).toEqual(['A', 'B']);
++  });
++
++  it('refuses to save without a forecast', () => {
++    const s = fakeStorage();
++    expect(saveScenario('x', defaultScenario(), null, s).ok).toBe(false);
++    expect(loadScenarios(s)).toEqual([]);
++  });
++
++  it('ignores corrupt storage', () => {
++    const s = fakeStorage();
++    s.setItem(STORAGE_KEY, '{not json');
++    expect(loadScenarios(s)).toEqual([]);
++    s.setItem(STORAGE_KEY, JSON.stringify([{ nope: 1 }]));
++    expect(loadScenarios(s)).toEqual([]);
++  });
++
++  it('stores each scenario with the percentile values of its own result (AC-26)', () => {
++    const s = fakeStorage();
++    saveScenario('Plan', defaultScenario(), resA, s);
++    saveScenario('Plan B', { ...defaultScenario(), question: 'B' }, resB, s);
++    const [a, b] = loadScenarios(s);
++    const expectedA = [50, 70, 85, 95].map((p) => (resA.rows.find((r) => r.percentile === p)!.value as { weeks: number }).weeks);
++    const expectedB = [50, 70, 85, 95].map((p) => resB.rows.find((r) => r.percentile === p)!.value as number);
++    expect(a!.percentiles.map((p) => p.value)).toEqual(expectedA);
++    expect(b!.percentiles.map((p) => p.value)).toEqual(expectedB);
++    expect(a!.percentiles.find((p) => p.percentile === 85)!.date).toBe(
++      (resA.rows.find((r) => r.percentile === 85)!.value as { date: string | null }).date,
++    );
++  });
++
++  it('never loads more than 3 scenarios, even if storage holds more', () => {
++    const s = fakeStorage();
++    saveScenario('X', defaultScenario(), resA, s);
++    const [one] = loadScenarios(s);
++    s.setItem(STORAGE_KEY, JSON.stringify([one, one, one, one]));
++    expect(loadScenarios(s)).toHaveLength(3);
++  });
++});
+diff --git a/src/state/savedScenarios.ts b/src/state/savedScenarios.ts
+new file mode 100644
+index 0000000..6c8b5bd
+--- /dev/null
++++ b/src/state/savedScenarios.ts
+@@ -0,0 +1,135 @@
++import type { ForecastResult } from '../worker/forecastClient.js';
++import type { Question, Scenario } from './scenario.js';
++
++export const STORAGE_KEY = 'delivery-forecaster:saved-scenarios';
++export const MAX_SAVED = 3;
++export const LIMIT_MESSAGE = 'You can save up to 3 scenarios. Delete one to save another.';
++export const SHOWN_PERCENTILES = [50, 70, 85, 95] as const;
++
++export interface SavedPercentile {
++  percentile: number;
++  /** Question A: weeks to finish. Question B: items completed. */
++  value: number;
++  /** Question A only: the completion date, or null when capped. */
++  date?: string | null;
++  capped?: boolean;
++}
++
++export interface SavedScenario {
++  id: string;
++  name: string;
++  question: Question;
++  /** Full settings, including history, window, scope change and seed. */
++  scenario: Scenario;
++  percentiles: SavedPercentile[];
++}
++
++export type SaveOutcome = { ok: true; list: SavedScenario[] } | { ok: false; message: string };
++
++function getStorage(storage?: Storage): Storage | null {
++  if (storage) return storage;
++  try {
++    return typeof localStorage === 'undefined' ? null : localStorage;
++  } catch {
++    return null;
++  }
++}
++
++function isSaved(x: unknown): x is SavedScenario {
++  if (!x || typeof x !== 'object') return false;
++  const o = x as Record<string, unknown>;
++  return (
++    typeof o.id === 'string' &&
++    typeof o.name === 'string' &&
++    (o.question === 'A' || o.question === 'B') &&
++    !!o.scenario &&
++    typeof o.scenario === 'object' &&
++    Array.isArray(o.percentiles)
++  );
++}
++
++export function loadScenarios(storage?: Storage): SavedScenario[] {
++  const s = getStorage(storage);
++  if (!s) return [];
++  try {
++    const raw = s.getItem(STORAGE_KEY);
++    if (!raw) return [];
++    const parsed: unknown = JSON.parse(raw);
++    if (!Array.isArray(parsed)) return [];
++    return parsed.filter(isSaved).slice(0, MAX_SAVED);
++  } catch {
++    return [];
++  }
++}
++
++function write(list: SavedScenario[], storage?: Storage): void {
++  const s = getStorage(storage);
++  if (!s) return;
++  try {
++    s.setItem(STORAGE_KEY, JSON.stringify(list));
++  } catch {
++    // Storage full or blocked: the list still works for this session.
++  }
++}
++
++/** The 50/70/85/95 values of a result, or null if there is nothing to compare. */
++export function percentilesFromResult(result: ForecastResult | null): SavedPercentile[] | null {
++  if (!result) return null;
++  if (result.kind === 'B' && result.lessThanAWeek) return null;
++  const out: SavedPercentile[] = [];
++  for (const p of SHOWN_PERCENTILES) {
++    const row = result.rows.find((r) => r.percentile === p);
++    if (!row) return null;
++    if (result.kind === 'A') {
++      const v = row.value as { weeks: number; date: string | null; capped: boolean };
++      out.push({ percentile: p, value: v.weeks, date: v.date, capped: v.capped });
++    } else {
++      out.push({ percentile: p, value: row.value as number });
++    }
++  }
++  return out;
++}
++
++function newId(list: SavedScenario[]): string {
++  let n = Date.now();
++  while (list.some((x) => x.id === `s${n}`)) n++;
++  return `s${n}`;
++}
++
++export function saveScenario(
++  name: string,
++  scenario: Scenario,
++  result: ForecastResult | null,
++  storage?: Storage,
++): SaveOutcome {
++  const list = loadScenarios(storage);
++  if (list.length >= MAX_SAVED) return { ok: false, message: LIMIT_MESSAGE };
++  const percentiles = percentilesFromResult(result);
++  if (!percentiles) return { ok: false, message: 'There is no forecast to save yet.' };
++  const trimmed = name.trim() || `Scenario ${list.length + 1}`;
++  const entry: SavedScenario = {
++    id: newId(list),
++    name: trimmed,
++    question: scenario.question,
++    scenario: JSON.parse(JSON.stringify(scenario)) as Scenario,
++    percentiles,
++  };
++  const next = [...list, entry];
++  write(next, storage);
++  return { ok: true, list: next };
++}
++
++export function renameScenario(id: string, name: string, storage?: Storage): SavedScenario[] {
++  const trimmed = name.trim();
++  const list = loadScenarios(storage);
++  if (!trimmed) return list;
++  const next = list.map((x) => (x.id === id ? { ...x, name: trimmed } : x));
++  write(next, storage);
++  return next;
++}
++
++export function deleteScenario(id: string, storage?: Storage): SavedScenario[] {
++  const next = loadScenarios(storage).filter((x) => x.id !== id);
++  write(next, storage);
++  return next;
++}

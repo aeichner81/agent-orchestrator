@@ -1,0 +1,69 @@
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index 38f28b0..d327ef7 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -307,8 +307,10 @@ function nameOf(el: Element): string {
+ }
+ 
+ describe('accessibility (AC-29)', () => {
++  // Native controls plus the ARIA widgets built from divs and spans (window sliders, run chart weeks, tabs).
++  const CONTROL_SELECTOR = 'input, select, textarea, button, [role="slider"], [role="button"], [role="tab"]';
+   const audit = () => {
+-    const controls = Array.from(document.querySelectorAll('input, select, textarea, button'));
++    const controls = Array.from(document.querySelectorAll(CONTROL_SELECTOR));
+     expect(controls.length).toBeGreaterThan(5);
+     const unnamed = controls.filter((c) => !nameOf(c)).map((c) => c.outerHTML.slice(0, 120));
+     expect(unnamed).toEqual([]);
+@@ -317,6 +319,19 @@ describe('accessibility (AC-29)', () => {
+     expect(bad).toEqual([]);
+   };
+ 
++  it('the run chart sliders and week toggles are included in the audit and are named (AC-29, AC-13, AC-14)', async () => {
++    const { runner, jobs, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await waitFor(() => expect(lastSample(jobs)).toEqual(STEADY));
++    await settle();
++    await sentence();
++    const widgets = Array.from(document.querySelectorAll('[role="slider"], [role="button"][data-testid^="week-"]'));
++    expect(widgets.length).toBe(STEADY.length + 2);
++    expect(widgets.filter((w) => !nameOf(w))).toEqual([]);
++    audit();
++  });
++
+   it('every control has an accessible name, across every input tab', async () => {
+     const { runner, settle } = makeRunner();
+     render(<App runner={runner} today={TODAY} />);
+diff --git a/src/components/RunChart.test.tsx b/src/components/RunChart.test.tsx
+index d6651fc..c95116c 100644
+--- a/src/components/RunChart.test.tsx
++++ b/src/components/RunChart.test.tsx
+@@ -228,13 +228,21 @@ it('keyboard End, Home and ArrowDown work on the handles without crossing (AC-29
+ 
+ // AC-30: the chart uses a single colour family (blues, plus neutral greys).
+ it('uses one blue colour family in the chart styles (AC-30)', () => {
++  // The stylesheet uses theme tokens only (see theme.test.ts), so resolve each var(--token) to its light value.
+   const css = readStyles();
+-  const hexes = [...css.matchAll(/#([0-9a-fA-F]{6})(?![0-9a-fA-F])/g)].map((m) => m[1]!);
+-  expect(hexes.length).toBeGreaterThan(0);
+-  for (const hex of hexes) {
+-    const hue = hueOf(hex);
+-    if (Number.isNaN(hue)) continue;
+-    expect(hue, `#${hex} hue`).toBeGreaterThanOrEqual(200);
+-    expect(hue, `#${hex} hue`).toBeLessThanOrEqual(230);
++  const theme = readFileSync(resolve(process.cwd(), 'src/styles/theme.css'), 'utf8');
++  const rootBlock = /:root\s*\{([^}]*)\}/.exec(theme)![1]!;
++  const tokens = new Map<string, string>();
++  for (const m of rootBlock.matchAll(/--([\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\b/g)) tokens.set(m[1]!, m[2]!.slice(1));
++  const used = [...css.matchAll(/var\(--([\w-]+)\)/g)].map((m) => m[1]!);
++  expect(used).toContain('chart-accent');
++  expect(used).toContain('chart-muted-2');
++  for (const name of used) {
++    const hex = tokens.get(name);
++    expect(hex, `--${name} is defined as a hex colour`).toBeDefined();
++    const hue = hueOf(hex!);
++    if (Number.isNaN(hue)) continue; // neutral text and grid greys
++    expect(hue, `--${name} (#${hex}) hue`).toBeGreaterThanOrEqual(200);
++    expect(hue, `--${name} (#${hex}) hue`).toBeLessThanOrEqual(230);
+   }
+ });

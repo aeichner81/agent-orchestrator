@@ -1,0 +1,207 @@
+diff --git a/src/components/RunChart.test.tsx b/src/components/RunChart.test.tsx
+index b03cb3e..a4214c6 100644
+--- a/src/components/RunChart.test.tsx
++++ b/src/components/RunChart.test.tsx
+@@ -1,12 +1,15 @@
+ // @vitest-environment jsdom
+-import { fireEvent, render, screen } from '@testing-library/react';
++import { act, fireEvent, render, screen } from '@testing-library/react';
++import { readFileSync } from 'node:fs';
++import { resolve } from 'node:path';
+ import { useReducer } from 'react';
+-import { expect, it } from 'vitest';
++import { expect, it, vi } from 'vitest';
+ import { RunChart } from './RunChart.js';
+-import { defaultScenario, scenarioReducer } from '../state/scenario.js';
++import { defaultScenario, scenarioReducer, toEngineInput } from '../state/scenario.js';
+ import type { Scenario } from '../state/scenario.js';
+ 
+ const weeks = Array.from({ length: 6 }, (_, i) => ({ start: `2026-01-0${i + 1}`, label: `W${i + 1}`, count: i + 1 }));
++const CHART_NAME = 'Weekly throughput run chart';
+ let latest: Scenario;
+ 
+ function Harness() {
+@@ -26,6 +29,37 @@ function Harness() {
+   );
+ }
+ 
++/** The counts the engine would sample for the scenario passed out of the chart. */
++const sampledIn = (s: Scenario) => toEngineInput(s).sample;
++
++/** Hue in degrees of a #rrggbb colour, or NaN for a neutral grey. */
++function hueOf(hex: string): number {
++  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
++  const max = Math.max(r, g, b);
++  const d = max - Math.min(r, g, b);
++  if (d === 0) return NaN;
++  let h: number;
++  if (max === r) h = ((g - b) / d) % 6;
++  else if (max === g) h = (b - r) / d + 2;
++  else h = (r - g) / d + 4;
++  return (h * 60 + 360) % 360;
++}
++
++/** The chart's CSS module source, read from the project root (vitest runs there). */
++const readStyles = () => readFileSync(resolve(process.cwd(), 'src/components/RunChart.module.css'), 'utf8');
++
++/** Simulate a pointer move over the chart at a given client x (jsdom has no layout, so px = clientX). */
++function pointerMoveTo(svg: Element, clientX: number) {
++  const ev = new Event('pointermove', { bubbles: true });
++  Object.defineProperty(ev, 'clientX', { value: clientX });
++  act(() => {
++    svg.dispatchEvent(ev);
++  });
++}
++
++const SLOT = (640 - 36 - 12) / 6; // plot width / week count, from the component's layout constants
++const xForWeek = (i: number) => 36 + (i + 0.5) * SLOT;
++
+ it('moves the window start with arrow keys and exposes aria-valuetext', () => {
+   render(<Harness />);
+   const start = screen.getByRole('slider', { name: 'Window start' });
+@@ -62,5 +96,144 @@ it('toggles exclusion by click and keyboard, and greys excluded and out-of-windo
+ 
+ it('provides the data as a table', () => {
+   render(<Harness />);
+-  expect(screen.getByRole('table', { name: 'Weekly throughput' })).toBeTruthy();
++  expect(screen.getByRole('table', { name: 'Weekly throughput', hidden: true })).toBeTruthy();
++});
++
++// AC-12: any throughput data is drawn as a weekly run chart.
++it('draws one week per data point as a run chart, scaled to the largest week (AC-12)', () => {
++  const noop = vi.fn();
++  const { unmount } = render(
++    <RunChart weeks={weeks} window={{ start: 0, end: 5 }} excluded={[]} onWindowChange={noop} onToggleExclude={noop} />,
++  );
++  expect(screen.getByRole('group', { name: CHART_NAME })).toBeTruthy();
++  expect(document.querySelectorAll('[data-testid^="week-"]')).toHaveLength(6);
++  // Second rect in each week group is the bar; plot height is 220 - 12 - 44 = 164 and the max count is 6.
++  const barHeight = (i: number) =>
++    Number(document.querySelector(`[data-testid="week-${i}"]`)!.querySelectorAll('rect')[1]!.getAttribute('height'));
++  expect(barHeight(5)).toBeCloseTo(164, 5);
++  expect(barHeight(0)).toBeCloseTo(164 / 6, 5);
++  unmount();
++
++  render(<RunChart weeks={[]} window={{ start: 0, end: -1 }} excluded={[]} onWindowChange={noop} onToggleExclude={noop} />);
++  expect(screen.getByText('No weekly data to chart yet.')).toBeTruthy();
++});
++
++// AC-13: keyboard window changes update the state passed out, and only those weeks are sampled.
++it('keyboard window changes update the state and the sample passed out (AC-13)', () => {
++  render(<Harness />);
++  const start = screen.getByRole('slider', { name: 'Window start' });
++  fireEvent.keyDown(start, { key: 'ArrowRight' });
++  fireEvent.keyDown(start, { key: 'ArrowRight' });
++  fireEvent.keyDown(screen.getByRole('slider', { name: 'Window end' }), { key: 'ArrowLeft' });
++  expect(latest.window).toEqual({ start: 2, end: 4 });
++  expect(sampledIn(latest)).toEqual([3, 4, 5]);
++  expect(screen.getByText(/3 of 6 weeks will be sampled/)).toBeTruthy();
++});
++
++// AC-13: the handles can be dragged with the pointer, as well as used from the keyboard.
++it('drags the window start handle to another week (AC-13)', () => {
++  render(<Harness />);
++  const svg = screen.getByRole('group', { name: CHART_NAME });
++  const handle = screen.getByRole('slider', { name: 'Window start' });
++  fireEvent.pointerDown(handle, {});
++  pointerMoveTo(svg, xForWeek(3));
++  expect(latest.window).toEqual({ start: 3, end: 5 });
++  expect(sampledIn(latest)).toEqual([4, 5, 6]);
++  fireEvent.pointerUp(handle, {});
++  pointerMoveTo(svg, xForWeek(0));
++  expect(latest.window).toEqual({ start: 3, end: 5 });
++});
++
++it('drags the window end handle and it never crosses the start (AC-13)', () => {
++  render(<Harness />);
++  const svg = screen.getByRole('group', { name: CHART_NAME });
++  const handle = screen.getByRole('slider', { name: 'Window end' });
++  fireEvent.pointerDown(handle, {});
++  pointerMoveTo(svg, xForWeek(2));
++  expect(latest.window).toEqual({ start: 0, end: 2 });
++  pointerMoveTo(svg, xForWeek(0));
++  expect(latest.window).toEqual({ start: 0, end: 0 });
++  fireEvent.pointerUp(handle, {});
++});
++
++// AC-14: excluded weeks are greyed, not sampled, and shown in the table.
++it('an excluded week is greyed, not sampled, and reflected in the caption and table (AC-14)', () => {
++  render(<Harness />);
++  fireEvent.keyDown(screen.getByTestId('week-2'), { key: 'Enter' });
++  expect(latest.excluded).toEqual([2]);
++  expect(sampledIn(latest)).toEqual([1, 2, 4, 5, 6]);
++  expect(screen.getByTestId('week-2').getAttribute('data-state')).toBe('excluded');
++  expect(screen.getByTestId('week-2').getAttribute('aria-pressed')).toBe('true');
++  expect(screen.getByText(/5 of 6 weeks will be sampled/)).toBeTruthy();
++
++  const table = screen.getByRole('table', { name: 'Weekly throughput', hidden: true });
++  const rows = [...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
++  expect(rows[2]).toEqual(['W3', '3', 'Excluded']);
++  expect(rows[0]).toEqual(['W1', '1', 'Sampled']);
++
++  // Greying comes from the .grey class applied to excluded and out-of-window weeks.
++  const css = readStyles();
++  expect(css).toMatch(/\.grey\s+\.bar\s*\{/);
++});
++
++it('out-of-window weeks are greyed and not sampled (AC-14)', () => {
++  render(<Harness />);
++  fireEvent.keyDown(screen.getByRole('slider', { name: 'Window start' }), { key: 'ArrowRight' });
++  expect(screen.getByTestId('week-0').getAttribute('data-state')).toBe('outside window');
++  expect(sampledIn(latest)).toEqual([2, 3, 4, 5, 6]);
++});
++
++// AC-28: the chart's data is available as a table, and it reflects the chart's state.
++it('the data table lists every week with its count and status (AC-28)', () => {
++  render(<Harness />);
++  const table = screen.getByRole('table', { name: 'Weekly throughput', hidden: true });
++  const rows = [...table.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent));
++  expect(rows).toEqual([
++    ['W1', '1', 'Sampled'],
++    ['W2', '2', 'Sampled'],
++    ['W3', '3', 'Sampled'],
++    ['W4', '4', 'Sampled'],
++    ['W5', '5', 'Sampled'],
++    ['W6', '6', 'Sampled'],
++  ]);
++});
++
++// AC-29: every control is labelled and reachable with the keyboard alone.
++it('labels every chart control and makes each one keyboard reachable (AC-29)', () => {
++  render(<Harness />);
++  const sliders = screen.getAllByRole('slider');
++  expect(sliders.map((s) => s.getAttribute('aria-label'))).toEqual(['Window start', 'Window end']);
++  for (const s of sliders) expect(s.getAttribute('aria-valuetext')).toBeTruthy();
++
++  const weekButtons = document.querySelectorAll('[role="button"]');
++  expect(weekButtons).toHaveLength(6);
++  for (const b of weekButtons) {
++    expect(b.getAttribute('aria-label')).toMatch(/^Week of .+: \d+ items, (included|excluded|outside window)\./);
++  }
++  // 6 weeks + 2 handles, all in the tab order.
++  expect(document.querySelectorAll('[tabindex="0"]')).toHaveLength(8);
++});
++
++it('keyboard End, Home and ArrowDown work on the handles without crossing (AC-29)', () => {
++  render(<Harness />);
++  const start = screen.getByRole('slider', { name: 'Window start' });
++  fireEvent.keyDown(start, { key: 'End' });
++  expect(latest.window).toEqual({ start: 5, end: 5 });
++  fireEvent.keyDown(start, { key: 'Home' });
++  expect(latest.window).toEqual({ start: 0, end: 5 });
++  fireEvent.keyDown(screen.getByRole('slider', { name: 'Window end' }), { key: 'ArrowDown' });
++  expect(latest.window).toEqual({ start: 0, end: 4 });
++});
++
++// AC-30: the chart uses a single colour family (blues, plus neutral greys).
++it('uses one blue colour family in the chart styles (AC-30)', () => {
++  const css = readStyles();
++  const hexes = [...css.matchAll(/#([0-9a-fA-F]{6})(?![0-9a-fA-F])/g)].map((m) => m[1]!);
++  expect(hexes.length).toBeGreaterThan(0);
++  for (const hex of hexes) {
++    const hue = hueOf(hex);
++    if (Number.isNaN(hue)) continue;
++    expect(hue, `#${hex} hue`).toBeGreaterThanOrEqual(200);
++    expect(hue, `#${hex} hue`).toBeLessThanOrEqual(230);
++  }
+ });

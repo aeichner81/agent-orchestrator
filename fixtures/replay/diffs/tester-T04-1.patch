@@ -1,0 +1,75 @@
+diff --git a/src/engine/health.test.ts b/src/engine/health.test.ts
+index 9cdd774..a0d03cf 100644
+--- a/src/engine/health.test.ts
++++ b/src/engine/health.test.ts
+@@ -36,3 +36,70 @@ describe('healthChecks', () => {
+     expect(codes([])).toEqual([]);
+   });
+ });
++
++describe('AC-5: six weeks of history', () => {
++  it('shows exactly one not-much-history warning, with the week count in the message', () => {
++    const warnings = healthChecks({ sample: [5, 5, 5, 5, 5, 5], remainingHigh: 10 });
++    expect(warnings.map((w) => w.code)).toEqual(['little-history']);
++    expect(warnings[0].severity).toBe('warning');
++    expect(warnings[0].message).toContain('6 weeks');
++  });
++  it('still warns at 7 weeks, and skips the process-change check', () => {
++    // A big shift between halves would trigger process-change at 8+ weeks.
++    expect(codes([1, 1, 1, 9, 9, 9, 9])).toEqual(['little-history']);
++  });
++});
++
++describe('AC-20: process change on demo-shaped data', () => {
++  it('flags New Process Team (clearly higher after week 10)', () => {
++    const sample = [3, 4, 3, 5, 4, 3, 4, 5, 3, 4, 8, 7, 9, 8, 7, 8, 9, 8, 7, 8];
++    expect(codes(sample)).toEqual(['process-change']);
++  });
++  it('does not flag Steady Squad (stable 3–7 a week)', () => {
++    const sample = [3, 5, 4, 6, 7, 3, 5, 4, 6, 5, 4, 5, 6, 3, 7, 5, 4, 6, 5, 4];
++    expect(codes(sample)).toEqual([]);
++  });
++});
++
++describe('AC-21: many zero weeks on demo-shaped data', () => {
++  it('flags Rollercoaster Team (volatile, several zero weeks)', () => {
++    const sample = [0, 7, 2, 0, 5, 0, 9, 1, 0, 6, 3, 0, 8, 0, 4, 2, 0, 7, 1, 5];
++    expect(codes(sample)).toEqual(['many-zero-weeks']);
++  });
++  it('warns at exactly 25% zero weeks', () => {
++    const sample = [0, 5, 5, 5, 0, 5, 5, 5, 0, 5, 5, 5, 0, 5, 5, 5];
++    expect(codes(sample)).toEqual(['many-zero-weeks']);
++  });
++  it('does not warn at 18.75% zero weeks', () => {
++    const sample = [0, 5, 5, 5, 0, 5, 5, 5, 0, 5, 5, 5, 5, 5, 5, 5];
++    expect(codes(sample)).toEqual([]);
++  });
++});
++
++describe('AC-22: backlog is compared with the sample total, not the largest week', () => {
++  it('uses 3 × the total finished in the sample', () => {
++    // Total 80, so the threshold is 240. The largest week (10) would give 30.
++    expect(codes(Array(8).fill(10), 240)).toEqual([]);
++    expect(codes(Array(8).fill(10), 241)).toEqual(['large-backlog']);
++  });
++  it('uses the remaining high end passed in', () => {
++    expect(codes(Array(8).fill(10), 100)).toEqual([]);
++  });
++  it('explains the backlog warning in its message', () => {
++    const [w] = healthChecks({ sample: Array(8).fill(5), remainingHigh: 121 });
++    expect(w.code).toBe('large-backlog');
++    expect(w.severity).toBe('warning');
++    expect(w.message).toContain('3 times');
++  });
++});
++
++describe('warnings are gentle and stack without blocking', () => {
++  it('returns every applicable warning at once, each with severity warning', () => {
++    const warnings = healthChecks({ sample: [0, 0, 0, 0, 10, 10, 10, 10], remainingHigh: 121 });
++    expect(warnings.map((w) => w.code)).toEqual(['process-change', 'many-zero-weeks', 'large-backlog']);
++    for (const w of warnings) {
++      expect(w.severity).toBe('warning');
++      expect(w.message.length).toBeGreaterThan(0);
++    }
++  });
++});

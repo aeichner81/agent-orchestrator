@@ -1,0 +1,561 @@
+diff --git a/docs/DECISIONS.md b/docs/DECISIONS.md
+index 823c8b0..c45e32e 100644
+--- a/docs/DECISIONS.md
++++ b/docs/DECISIONS.md
+@@ -6,4 +6,5 @@ Operator's answers from the plan.
+ 2. **Saved scenarios (AC-26).** Kept in localStorage in this browser. A shared URL carries only the current scenario, not saved ones. AC-6 applies to the current scenario and its results only.
+ 3. **Compare chart (AC-26).** Each saved scenario keeps its own settings (history window, scope change), which may differ. A set may mix Question A and Question B, up to 3 in total. The chart shows one question type at a time, with a switch when both exist.
+ 4. **Date parsing (AC-4, AC-9).** Default format DD/MM/YYYY; the user can pick DD/MM/YYYY, MM/DD/YYYY or ISO.
++6. **Theme (AC-27, AC-30).** Light/dark follows `prefers-color-scheme` only; no manual toggle (none in the spec). Charts use one blue family: `--chart-accent` for the recommended 85%, `--chart-muted-1..3` for the rest. Print styles hide buttons and form controls (AC-25).
+ 5. **Bad input rows.** Each CSV row is one completed item; rows are counted per week. Rows with an empty or unreadable date are skipped; the preview shows how many and which. They don't block the forecast. If no row has a readable date, there is no forecast, only a message saying why. In the weekly table only whole numbers ≥ 0 are accepted; anything else is flagged next to the cell and must be fixed.
+diff --git a/src/components/DataTable.module.css b/src/components/DataTable.module.css
+new file mode 100644
+index 0000000..e45a084
+--- /dev/null
++++ b/src/components/DataTable.module.css
+@@ -0,0 +1,37 @@
++.details {
++  margin-top: 0.5rem;
++}
++
++.summary {
++  cursor: pointer;
++  color: var(--text-muted);
++}
++
++.table {
++  border-collapse: collapse;
++  margin-top: 0.5rem;
++  width: 100%;
++}
++
++.table th,
++.table td {
++  border: 1px solid var(--border);
++  padding: 0.3rem 0.6rem;
++  text-align: left;
++}
++
++.table th {
++  background: var(--surface);
++  font-weight: 600;
++}
++
++.caption {
++  text-align: left;
++  color: var(--text-muted);
++}
++
++@media print {
++  .summary {
++    display: none;
++  }
++}
+diff --git a/src/components/DataTable.test.tsx b/src/components/DataTable.test.tsx
+new file mode 100644
+index 0000000..8397c62
+--- /dev/null
++++ b/src/components/DataTable.test.tsx
+@@ -0,0 +1,51 @@
++// @vitest-environment jsdom
++import { render, screen } from '@testing-library/react';
++import { expect, it } from 'vitest';
++import { DataTable } from './DataTable.js';
++
++it('renders the chart data as a table with headers and rows', () => {
++  render(
++    <DataTable
++      caption="Completion dates"
++      columns={['Confidence', 'Date']}
++      rows={[
++        ['50%', '1 Mar'],
++        ['85%', '9 Mar'],
++      ]}
++    />,
++  );
++  expect(screen.getByRole('table', { name: 'Completion dates' })).toBeTruthy();
++  expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Confidence', 'Date']);
++  expect(screen.getAllByRole('row')).toHaveLength(3);
++  expect(screen.getByText('9 Mar')).toBeTruthy();
++});
++
++it('puts the table inside a native disclosure that a keyboard can operate', () => {
++  render(<DataTable caption="Completion dates" columns={['Confidence']} rows={[['85%']]} />);
++  const summary = screen.getByText('Show data as a table');
++  expect(summary.tagName).toBe('SUMMARY');
++  const details = summary.closest('details');
++  expect(details).not.toBeNull();
++  expect(details!.querySelector('table')).toBe(screen.getByRole('table', { name: 'Completion dates' }));
++});
++
++it('uses a custom summary label when given one', () => {
++  render(
++    <DataTable caption="Histogram" columns={['Items', 'Runs']} rows={[[3, 120]]} summary="Show histogram data" />,
++  );
++  expect(screen.getByText('Show histogram data').tagName).toBe('SUMMARY');
++  expect(screen.queryByText('Show data as a table')).toBeNull();
++});
++
++it('marks every column header with scope="col"', () => {
++  render(<DataTable caption="Weeks" columns={['Week', 'Items']} rows={[['2026-W01', 4]]} />);
++  for (const th of screen.getAllByRole('columnheader')) {
++    expect(th.getAttribute('scope')).toBe('col');
++  }
++});
++
++it('renders numeric cells as their text', () => {
++  render(<DataTable caption="Weeks" columns={['Week', 'Items']} rows={[['2026-W01', 0], ['2026-W02', 7]]} />);
++  const cells = screen.getAllByRole('cell').map((c) => c.textContent);
++  expect(cells).toEqual(['2026-W01', '0', '2026-W02', '7']);
++});
+diff --git a/src/components/DataTable.tsx b/src/components/DataTable.tsx
+new file mode 100644
+index 0000000..ded1f8b
+--- /dev/null
++++ b/src/components/DataTable.tsx
+@@ -0,0 +1,40 @@
++import styles from './DataTable.module.css';
++
++export interface DataTableProps {
++  /** Describes the chart whose data is shown. */
++  caption: string;
++  columns: string[];
++  rows: (string | number)[][];
++  /** Text of the disclosure control. */
++  summary?: string;
++}
++
++/** The chart's data as a real table, inside a keyboard-operable disclosure (AC-28). */
++export function DataTable({ caption, columns, rows, summary = 'Show data as a table' }: DataTableProps) {
++  return (
++    <details className={styles.details}>
++      <summary className={styles.summary}>{summary}</summary>
++      <table className={styles.table}>
++        <caption className={styles.caption}>{caption}</caption>
++        <thead>
++          <tr>
++            {columns.map((c) => (
++              <th key={c} scope="col">
++                {c}
++              </th>
++            ))}
++          </tr>
++        </thead>
++        <tbody>
++          {rows.map((row, i) => (
++            <tr key={i}>
++              {row.map((cell, j) => (
++                <td key={j}>{cell}</td>
++              ))}
++            </tr>
++          ))}
++        </tbody>
++      </table>
++    </details>
++  );
++}
+diff --git a/src/main.tsx b/src/main.tsx
+index ffc312d..3146ef0 100644
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -1,6 +1,8 @@
+ import { StrictMode } from 'react';
+ import { createRoot } from 'react-dom/client';
+ import { App } from './App.js';
++import './styles/theme.css';
++import './styles/print.css';
+ 
+ createRoot(document.getElementById('root')!).render(
+   <StrictMode>
+diff --git a/src/styles/print.css b/src/styles/print.css
+new file mode 100644
+index 0000000..93163f1
+--- /dev/null
++++ b/src/styles/print.css
+@@ -0,0 +1,46 @@
++@media print {
++  :root {
++    --bg: #ffffff;
++    --surface: #ffffff;
++    --text: #000000;
++    --text-muted: #333333;
++    --border: #999999;
++    --chart-accent: #0b5cad;
++    --chart-muted-1: #8fb4dc;
++    --chart-muted-2: #b9d1ea;
++    --chart-muted-3: #dce8f4;
++    --chart-grid: #999999;
++  }
++
++  body {
++    background: #fff;
++    color: #000;
++    font-size: 11pt;
++  }
++
++  main {
++    max-width: none;
++    padding: 0;
++  }
++
++  /* Hide controls; keep results. */
++  button,
++  input,
++  select,
++  textarea,
++  nav,
++  [data-no-print],
++  .no-print {
++    display: none !important;
++  }
++
++  svg,
++  table {
++    break-inside: avoid;
++  }
++
++  * {
++    -webkit-print-color-adjust: exact;
++    print-color-adjust: exact;
++  }
++}
+diff --git a/src/styles/print.test.ts b/src/styles/print.test.ts
+new file mode 100644
+index 0000000..92ebd67
+--- /dev/null
++++ b/src/styles/print.test.ts
+@@ -0,0 +1,65 @@
++import { readFileSync } from 'node:fs';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++
++const read = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), 'utf8');
++const print = read('./print.css');
++const main = read('../main.tsx');
++
++/** Text inside the first `{ ... }` block that follows `marker` in `source`. */
++function blockAfter(source: string, marker: string): string {
++  const start = source.indexOf(marker);
++  if (start < 0) throw new Error(`marker not found: ${marker}`);
++  const open = source.indexOf('{', start);
++  let depth = 0;
++  for (let i = open; i < source.length; i++) {
++    if (source[i] === '{') depth++;
++    else if (source[i] === '}') {
++      depth--;
++      if (depth === 0) return source.slice(open + 1, i);
++    }
++  }
++  throw new Error(`unclosed block after: ${marker}`);
++}
++
++const printBlock = blockAfter(print, '@media print');
++
++/** The selector list of the rule that hides elements with display: none. */
++function hideSelectors(): string {
++  const m = printBlock.match(/([^{}]+)\{\s*display:\s*none\s*!important;?\s*\}/);
++  if (!m) throw new Error('no display:none rule inside @media print');
++  return m[1];
++}
++
++describe('AC-25: printing gives a print-friendly view', () => {
++  it('the app loads the print stylesheet', () => {
++    expect(main).toMatch(/import\s+['"]\.\/styles\/print\.css['"]/);
++  });
++
++  it('has a print media block', () => {
++    expect(print).toContain('@media print');
++  });
++
++  it.each(['button', 'input', 'select', 'textarea', 'nav'])('hides %s controls when printing', (el) => {
++    expect(hideSelectors()).toMatch(new RegExp(`\\b${el}\\b`));
++  });
++
++  it('also hides elements marked as no-print', () => {
++    expect(hideSelectors()).toMatch(/\.no-print/);
++  });
++
++  it('keeps the results (charts and tables) out of the hide list', () => {
++    const selectors = hideSelectors();
++    expect(selectors).not.toMatch(/\bsvg\b/);
++    expect(selectors).not.toMatch(/\btable\b/);
++  });
++
++  it('prints black text on a white background', () => {
++    expect(printBlock).toMatch(/color:\s*#000/);
++    expect(printBlock).toMatch(/background:\s*#fff/);
++  });
++
++  it('removes the on-screen page width so the result fills the paper', () => {
++    expect(blockAfter(printBlock, 'main {')).toMatch(/max-width:\s*none/);
++  });
++});
+diff --git a/src/styles/theme.css b/src/styles/theme.css
+new file mode 100644
+index 0000000..fbd0faa
+--- /dev/null
++++ b/src/styles/theme.css
+@@ -0,0 +1,82 @@
++:root {
++  color-scheme: light dark;
++  --bg: #fafaf7;
++  --surface: #ffffff;
++  --text: #1f2933;
++  --text-muted: #52606d;
++  --border: #d3d9df;
++  --focus: #0b5cad;
++  /* One colour family (blue): strong accent for the recommended 85%, muted tints for the rest. */
++  --chart-accent: #0b5cad;
++  --chart-muted-1: #8fb4dc;
++  --chart-muted-2: #b9d1ea;
++  --chart-muted-3: #dce8f4;
++  --chart-grid: #d3d9df;
++  --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
++}
++
++@media (prefers-color-scheme: dark) {
++  :root {
++    --bg: #14181d;
++    --surface: #1c222a;
++    --text: #e6eaee;
++    --text-muted: #a7b2bd;
++    --border: #3a4551;
++    --focus: #7db8f2;
++    --chart-accent: #6ab0f3;
++    --chart-muted-1: #3f6e9c;
++    --chart-muted-2: #2f526f;
++    --chart-muted-3: #25394c;
++    --chart-grid: #3a4551;
++  }
++}
++
++*,
++*::before,
++*::after {
++  box-sizing: border-box;
++}
++
++body {
++  margin: 0;
++  background: var(--bg);
++  color: var(--text);
++  font-family: var(--font);
++  font-size: 1rem;
++  line-height: 1.55;
++}
++
++main {
++  max-width: 64rem;
++  margin: 0 auto;
++  padding: 1.5rem 1rem 3rem;
++}
++
++h1,
++h2,
++h3 {
++  line-height: 1.25;
++  font-weight: 600;
++}
++
++a {
++  color: var(--focus);
++}
++
++:focus-visible {
++  outline: 3px solid var(--focus);
++  outline-offset: 2px;
++}
++
++.visually-hidden {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  margin: -1px;
++  padding: 0;
++  overflow: hidden;
++  clip: rect(0 0 0 0);
++  clip-path: inset(50%);
++  white-space: nowrap;
++  border: 0;
++}
+diff --git a/src/styles/theme.test.ts b/src/styles/theme.test.ts
+new file mode 100644
+index 0000000..3dc5ca8
+--- /dev/null
++++ b/src/styles/theme.test.ts
+@@ -0,0 +1,175 @@
++import { readFileSync } from 'node:fs';
++import { fileURLToPath } from 'node:url';
++import { describe, expect, it } from 'vitest';
++
++const read = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), 'utf8');
++const theme = read('./theme.css');
++const print = read('./print.css');
++const main = read('../main.tsx');
++
++/** Text inside the first `{ ... }` block that follows `marker` in `source`. */
++function blockAfter(source: string, marker: string): string {
++  const start = source.indexOf(marker);
++  if (start < 0) throw new Error(`marker not found: ${marker}`);
++  const open = source.indexOf('{', start);
++  let depth = 0;
++  for (let i = open; i < source.length; i++) {
++    if (source[i] === '{') depth++;
++    else if (source[i] === '}') {
++      depth--;
++      if (depth === 0) return source.slice(open + 1, i);
++    }
++  }
++  throw new Error(`unclosed block after: ${marker}`);
++}
++
++// `any` values: lookups of missing variables are asserted by the tests themselves.
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++type Vars = Record<string, any>;
++
++function vars(block: string): Vars {
++  const out: Vars = {};
++  for (const m of block.matchAll(/--([\w-]+)\s*:\s*([^;]+);/g)) out[m[1] as string] = (m[2] as string).trim();
++  return out;
++}
++
++const lightVars = vars(blockAfter(theme, ':root {'));
++const darkOverrides = vars(blockAfter(blockAfter(theme, '@media (prefers-color-scheme: dark)'), ':root {'));
++const darkVars = { ...lightVars, ...darkOverrides };
++const printOverrides = vars(blockAfter(blockAfter(print, '@media print'), ':root {'));
++const printVars = { ...lightVars, ...printOverrides };
++
++function rgb(hex: string): [number, number, number] {
++  const h = hex.trim().replace('#', '');
++  if (!/^[0-9a-f]{6}$/i.test(h)) throw new Error(`not a 6-digit hex colour: ${hex}`);
++  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)) as [number, number, number];
++}
++
++function luminance(hex: string): number {
++  const [r, g, b] = rgb(hex).map((v) => {
++    const c = v / 255;
++    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
++  }) as [number, number, number];
++  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
++}
++
++/** WCAG contrast ratio between two hex colours. */
++function contrast(a: string, b: string): number {
++  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
++  return (hi + 0.05) / (lo + 0.05);
++}
++
++/** Hue in degrees (0–360) of a hex colour. */
++function hue(hex: string): number {
++  const [r, g, b] = rgb(hex).map((v) => v / 255) as [number, number, number];
++  const max = Math.max(r, g, b);
++  const min = Math.min(r, g, b);
++  const d = max - min;
++  if (d === 0) return 0;
++  let h: number;
++  if (max === r) h = ((g - b) / d) % 6;
++  else if (max === g) h = (b - r) / d + 2;
++  else h = (r - g) / d + 4;
++  return (h * 60 + 360) % 360;
++}
++
++const modes: Record<string, Vars> = {
++  light: lightVars,
++  dark: darkVars,
++  print: printVars,
++};
++
++describe('AC-27: light and dark mode are readable', () => {
++  it('the app loads theme.css, so the tokens apply to the rendered page', () => {
++    expect(main).toMatch(/import\s+['"]\.\/styles\/theme\.css['"]/);
++  });
++
++  it('declares both colour schemes, following prefers-color-scheme', () => {
++    expect(theme).toMatch(/color-scheme:\s*light dark/);
++    expect(theme).toContain('@media (prefers-color-scheme: dark)');
++  });
++
++  it('the dark block actually changes the background and text colours', () => {
++    expect(darkOverrides['bg']).toBeDefined();
++    expect(darkOverrides['text']).toBeDefined();
++    expect(darkOverrides['bg']).not.toBe(lightVars['bg']);
++    expect(darkOverrides['text']).not.toBe(lightVars['text']);
++  });
++
++  it.each(Object.keys(modes))('%s mode: body text meets WCAG AA 4.5:1 on the background', (mode) => {
++    const v = modes[mode] as Vars;
++    expect(contrast(v['text'], v['bg'])).toBeGreaterThanOrEqual(4.5);
++  });
++
++  it.each(Object.keys(modes))('%s mode: muted text meets WCAG AA 4.5:1 on the surface', (mode) => {
++    const v = modes[mode] as Vars;
++    expect(contrast(v['text-muted'], v['surface'])).toBeGreaterThanOrEqual(4.5);
++  });
++
++  it.each(['light', 'dark'])('%s mode: focus ring meets 3:1 against the background', (mode) => {
++    const v = modes[mode] as Vars;
++    expect(contrast(v['focus'], v['bg'])).toBeGreaterThanOrEqual(3);
++  });
++});
++
++describe('AC-30: charts use one colour family with the 85% highlighted', () => {
++  const chartKeys = ['chart-accent', 'chart-muted-1', 'chart-muted-2', 'chart-muted-3'];
++
++  it.each(['light', 'dark'])('%s mode: every chart colour is defined and in the same blue hue family', (mode) => {
++    const v = modes[mode] as Vars;
++    for (const k of chartKeys) {
++      expect(v[k], `--${k} is defined`).toBeDefined();
++      const h = hue(v[k]);
++      expect(h, `--${k} (${v[k]}) hue`).toBeGreaterThanOrEqual(195);
++      expect(h, `--${k} (${v[k]}) hue`).toBeLessThanOrEqual(225);
++    }
++  });
++
++  it('dark mode defines its own chart colours', () => {
++    expect(darkOverrides['chart-accent']).toBeDefined();
++    expect(darkOverrides['chart-muted-1']).toBeDefined();
++  });
++
++  it.each(['light', 'dark'])('%s mode: the accent (recommended 85%%) is the strongest chart colour against the surface', (mode) => {
++    const v = modes[mode] as Vars;
++    const accent = contrast(v['chart-accent'], v['surface']);
++    for (const k of ['chart-muted-1', 'chart-muted-2', 'chart-muted-3']) {
++      expect(accent, `accent vs --${k}`).toBeGreaterThan(contrast(v[k], v['surface']));
++    }
++  });
++
++  it.each(['light', 'dark'])('%s mode: the accent is distinct from the muted tints', (mode) => {
++    const v = modes[mode] as Vars;
++    const values = [v['chart-accent'], v['chart-muted-1'], v['chart-muted-2'], v['chart-muted-3']];
++    expect(new Set(values.map((x) => x.toLowerCase())).size).toBe(4);
++  });
++
++  it('the accent is readable as a non-text graphic (3:1) on the surface in both modes', () => {
++    expect(contrast(lightVars['chart-accent'], lightVars['surface'])).toBeGreaterThanOrEqual(3);
++    expect(contrast(darkVars['chart-accent'], darkVars['surface'])).toBeGreaterThanOrEqual(3);
++  });
++});
++
++describe('task: calm typography, visible focus, and the visually-hidden class', () => {
++  it('uses a system font stack and comfortable body line height', () => {
++    expect(lightVars['font']).toMatch(/system-ui/);
++    const bodyBlock = blockAfter(theme, 'body {');
++    const lh = /line-height:\s*([\d.]+)/.exec(bodyBlock);
++    expect(lh).not.toBeNull();
++    expect(parseFloat(lh![1] as string)).toBeGreaterThanOrEqual(1.5);
++  });
++
++  it('shows a visible focus outline for keyboard users', () => {
++    const focusBlock = blockAfter(theme, ':focus-visible {');
++    expect(focusBlock).toMatch(/outline:\s*\d+px solid/);
++  });
++
++  it('defines a reusable .visually-hidden class that keeps content for screen readers', () => {
++    const hidden = blockAfter(theme, '.visually-hidden {');
++    expect(hidden).toMatch(/position:\s*absolute/);
++    expect(hidden).toMatch(/width:\s*1px/);
++    expect(hidden).toMatch(/height:\s*1px/);
++    expect(hidden).toMatch(/overflow:\s*hidden/);
++    expect(hidden).not.toMatch(/display:\s*none/);
++  });
++});

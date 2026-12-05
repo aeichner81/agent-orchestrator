@@ -1,0 +1,123 @@
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index 3366721..38f28b0 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -332,6 +332,80 @@ describe('accessibility (AC-29)', () => {
+       audit();
+     }
+   });
++
++  it('every control stays named after saving a scenario and opening the weekly table (AC-29, AC-26)', async () => {
++    localStorage.clear();
++    const { runner, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await settle();
++    await sentence();
++    fireEvent.change(screen.getByLabelText('Scenario name'), { target: { value: 'Steady' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Save current scenario' }));
++    audit();
++    fireEvent.click(screen.getByRole('tab', { name: 'Weekly table' }));
++    audit();
++    localStorage.clear();
++  });
++
++  it('every input has a visible or visually hidden label that is not empty (AC-29)', async () => {
++    const { runner, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await settle();
++    await sentence();
++    const inputs = Array.from(document.querySelectorAll('input, select, textarea'));
++    expect(inputs.length).toBeGreaterThan(3);
++    const missing = inputs.filter((el) => !nameOf(el)).map((el) => el.outerHTML.slice(0, 120));
++    expect(missing).toEqual([]);
++  });
++
++  it('the run chart weeks are keyboard operable: Enter excludes and Space includes (AC-29, AC-14)', async () => {
++    const { runner, jobs, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await waitFor(() => expect(lastSample(jobs)).toEqual(STEADY));
++    await settle();
++    await sentence();
++    const week = screen.getByTestId('week-3');
++    expect(week.getAttribute('role')).toBe('button');
++    expect(week.getAttribute('tabindex')).toBe('0');
++    fireEvent.keyDown(week, { key: 'Enter' });
++    await waitFor(() => expect(lastSample(jobs)).toEqual(expectedSample(STEADY, 0, 19, [3])));
++    fireEvent.keyDown(week, { key: ' ' });
++    await waitFor(() => expect(lastSample(jobs)).toEqual(STEADY));
++    await settle();
++  });
++
++  it('the week toggles and tabs are all keyboard reachable (tabindex 0, or a native button) (AC-29)', async () => {
++    const { runner, jobs, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await waitFor(() => expect(lastSample(jobs)).toEqual(STEADY));
++    await settle();
++    await sentence();
++    const weeks = Array.from(document.querySelectorAll('[data-testid^="week-"]'));
++    expect(weeks.length).toBe(STEADY.length);
++    const unreachable = weeks.filter((w) => w.getAttribute('tabindex') !== '0').map((w) => w.getAttribute('data-testid'));
++    expect(unreachable).toEqual([]);
++    for (const t of screen.getAllByRole('tab')) expect(t.tagName).toBe('BUTTON');
++  });
++});
++
++describe('responsiveness while the worker runs (AC-7)', () => {
++  it('the UI stays usable while a 10,000-run forecast is still pending', async () => {
++    // A runner that never answers: the forecast stays "running", like a slow worker.
++    const pending: ForecastRunner = { run: () => new Promise(() => {}), dispose: () => {} };
++    render(<App runner={pending} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    expect(await screen.findByText('Running the forecast…')).toBeTruthy();
++    // Other controls still respond while the run is pending.
++    fireEvent.click(screen.getByRole('tab', { name: 'CSV' }));
++    expect(screen.getByRole('tab', { name: 'CSV' }).getAttribute('aria-selected')).toBe('true');
++    fireEvent.change(screen.getByLabelText('Seed'), { target: { value: '9' } });
++    expect((screen.getByLabelText('Seed') as HTMLInputElement).value).toBe('9');
++    expect(screen.getByText('Running the forecast…')).toBeTruthy();
++  });
+ });
+ 
+ describe('performance (AC-7)', () => {
+diff --git a/src/styles/theme.test.ts b/src/styles/theme.test.ts
+index c860444..714ae9a 100644
+--- a/src/styles/theme.test.ts
++++ b/src/styles/theme.test.ts
+@@ -1,4 +1,5 @@
+-import { readFileSync } from 'node:fs';
++import { readdirSync, readFileSync } from 'node:fs';
++import { join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { describe, expect, it } from 'vitest';
+ 
+@@ -174,3 +175,26 @@ describe('task: calm typography, visible focus, and the visually-hidden class',
+     expect(hidden).not.toMatch(/display:\s*none/);
+   });
+ });
++
++describe('AC-27: component styles follow light and dark mode', () => {
++  // Component CSS must take its colours from the theme tokens (var(--...)), so the dark
++  // theme applies. A hard-coded hex or rgb() value stays the same in dark mode.
++  const stylesDir = fileURLToPath(new URL('..', import.meta.url));
++  const componentsDir = join(stylesDir, 'components');
++  const moduleFiles = [
++    ...readdirSync(componentsDir).filter((f) => f.endsWith('.module.css')).map((f) => join(componentsDir, f)),
++    join(stylesDir, 'App.module.css'),
++  ];
++
++  it('finds the component stylesheets to check', () => {
++    expect(moduleFiles.length).toBeGreaterThan(5);
++  });
++
++  it.each(moduleFiles.map((f) => [f.slice(stylesDir.length)]))('%s takes its colours from theme tokens', (name) => {
++    const file = join(stylesDir, name as string);
++    // A var() fallback such as var(--danger, #b3261e) is a token, so it is removed before the check.
++    const css = readFileSync(file, 'utf8').replace(/var\([^()]*\)/g, '');
++    const literals = css.match(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/g) ?? [];
++    expect(literals, `hard-coded colours in ${name}`).toEqual([]);
++  });
++});

@@ -1,0 +1,325 @@
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index 6ab61f1..134a095 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -229,4 +229,17 @@ describe('App', () => {
+     expect(screen.getByTestId('week-5').getAttribute('data-state')).toBe('excluded');
+     expect(screen.getByTestId('week-0').getAttribute('data-state')).toBe('outside window');
+   });
++
++  it('shows the share bar with a forecast (AC-24, AC-25)', async () => {
++    const { runner, settle } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    expect(screen.queryByRole('group', { name: 'Share' })).toBeNull();
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await settle();
++    await sentence();
++    const bar = await screen.findByRole('group', { name: 'Share' });
++    expect(bar.querySelectorAll('button').length).toBe(3);
++    expect(screen.getByRole('button', { name: 'Copy summary' })).toBeTruthy();
++    expect(screen.getByRole('button', { name: 'Print' })).toBeTruthy();
++  });
+ });
+diff --git a/src/App.tsx b/src/App.tsx
+index cc8dae9..cf3b9c0 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -4,6 +4,7 @@ import { DemoPicker } from './components/DemoPicker.js';
+ import { QuestionForm } from './components/QuestionForm.js';
+ import { ResultsPanel } from './components/ResultsPanel.js';
+ import { RunChart } from './components/RunChart.js';
++import { ShareBar } from './components/ShareBar.js';
+ import { WeeklyTable } from './components/WeeklyTable.js';
+ import { healthChecks } from './engine/health.js';
+ import { selectSample, weekStart } from './engine/history.js';
+@@ -200,6 +201,7 @@ export function App({ runner, today }: AppProps = {}) {
+           message={forecast.message}
+           warnings={warnings}
+         />
++        {forecast.result && <ShareBar scenario={scenario} result={forecast.result} warnings={warnings} />}
+       </section>
+     </main>
+   );
+diff --git a/src/components/ShareBar.module.css b/src/components/ShareBar.module.css
+new file mode 100644
+index 0000000..f215398
+--- /dev/null
++++ b/src/components/ShareBar.module.css
+@@ -0,0 +1,4 @@
++.bar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 1rem 0; }
++.bar button { padding: 0.4rem 0.9rem; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px; cursor: pointer; font: inherit; }
++.bar button:focus-visible { outline: 2px solid var(--chart-accent); outline-offset: 2px; }
++.status { color: var(--text-muted); font-size: 0.9rem; }
+diff --git a/src/components/ShareBar.test.tsx b/src/components/ShareBar.test.tsx
+new file mode 100644
+index 0000000..f46a466
+--- /dev/null
++++ b/src/components/ShareBar.test.tsx
+@@ -0,0 +1,58 @@
++// @vitest-environment jsdom
++import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { simulateA } from '../engine/simulate.js';
++import { defaultScenario } from '../state/scenario.js';
++import { ShareBar } from './ShareBar.js';
++
++const scenario = {
++  ...defaultScenario(),
++  history: [{ start: '2026-01-05', label: '5 Jan', count: 5 }],
++  window: { start: 0, end: 0 },
++};
++const result = simulateA({ sample: [5], startDate: scenario.startDate, seed: scenario.seed, remaining: 30 });
++
++let writeText: ReturnType<typeof vi.fn>;
++beforeEach(() => {
++  writeText = vi.fn().mockResolvedValue(undefined);
++  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
++});
++afterEach(() => {
++  cleanup();
++  vi.restoreAllMocks();
++});
++
++describe('ShareBar (AC-24, AC-25, AC-29)', () => {
++  it('Copy summary writes the summary and shows a status', async () => {
++    render(<ShareBar scenario={scenario} result={result} warnings={[]} />);
++    fireEvent.click(screen.getByRole('button', { name: 'Copy summary' }));
++    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
++    const text = writeText.mock.calls[0]![0] as string;
++    expect(text).toContain("We're 85% confident of finishing by");
++    expect(text).toContain('#s=');
++    expect(await screen.findByText('Summary copied to the clipboard.')).toBeTruthy();
++  });
++
++  it('Copy link writes a link with the scenario', async () => {
++    render(<ShareBar scenario={scenario} result={result} warnings={[]} />);
++    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
++    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
++    expect(writeText.mock.calls[0]![0]).toContain('#s=');
++    expect(await screen.findByText('Link copied to the clipboard.')).toBeTruthy();
++  });
++
++  it('reports a failed copy', async () => {
++    writeText.mockRejectedValue(new Error('denied'));
++    render(<ShareBar scenario={scenario} result={result} warnings={[]} />);
++    fireEvent.click(screen.getByRole('button', { name: 'Copy summary' }));
++    expect(await screen.findByText(/Could not copy/)).toBeTruthy();
++  });
++
++  it('Print calls window.print', () => {
++    const print = vi.fn();
++    window.print = print;
++    render(<ShareBar scenario={scenario} result={result} warnings={[]} />);
++    fireEvent.click(screen.getByRole('button', { name: 'Print' }));
++    expect(print).toHaveBeenCalledTimes(1);
++  });
++});
+diff --git a/src/components/ShareBar.tsx b/src/components/ShareBar.tsx
+new file mode 100644
+index 0000000..24640fa
+--- /dev/null
++++ b/src/components/ShareBar.tsx
+@@ -0,0 +1,55 @@
++import { useState } from 'react';
++import type { HealthWarning } from '../engine/health.js';
++import type { Scenario } from '../state/scenario.js';
++import { buildSummary } from '../state/summary.js';
++import { scenarioToUrl } from '../state/urlCodec.js';
++import type { ForecastResult } from '../worker/forecastClient.js';
++import styles from './ShareBar.module.css';
++
++export interface ShareBarProps {
++  scenario: Scenario;
++  result: ForecastResult;
++  warnings: HealthWarning[];
++}
++
++async function copy(text: string): Promise<void> {
++  if (!navigator.clipboard) throw new Error('Clipboard not available');
++  await navigator.clipboard.writeText(text);
++}
++
++export function ShareBar({ scenario, result, warnings }: ShareBarProps) {
++  const [status, setStatus] = useState('');
++
++  const run = async (build: () => Promise<string>, ok: string) => {
++    try {
++      await copy(await build());
++      setStatus(ok);
++    } catch {
++      setStatus('Could not copy. Your browser may have blocked clipboard access.');
++    }
++  };
++
++  const link = () => scenarioToUrl(scenario, window.location.href);
++
++  return (
++    <div role="group" aria-label="Share" className={styles.bar} data-no-print>
++      <button
++        type="button"
++        onClick={() =>
++          run(async () => buildSummary({ scenario, result, warnings, link: await link() }), 'Summary copied to the clipboard.')
++        }
++      >
++        Copy summary
++      </button>
++      <button type="button" onClick={() => run(link, 'Link copied to the clipboard.')}>
++        Copy link
++      </button>
++      <button type="button" onClick={() => window.print()}>
++        Print
++      </button>
++      <span role="status" className={styles.status}>
++        {status}
++      </span>
++    </div>
++  );
++}
+diff --git a/src/state/summary.test.ts b/src/state/summary.test.ts
+new file mode 100644
+index 0000000..04fd93f
+--- /dev/null
++++ b/src/state/summary.test.ts
+@@ -0,0 +1,56 @@
++import { describe, expect, it } from 'vitest';
++import { simulateA, simulateB } from '../engine/simulate.js';
++import { defaultScenario } from './scenario.js';
++import type { Scenario } from './scenario.js';
++import { buildSummary } from './summary.js';
++
++const weeks = Array.from({ length: 10 }, (_, i) => ({ start: '2026-01-05', label: `w${i}`, count: 5 }));
++const base: Scenario = {
++  ...defaultScenario(),
++  history: weeks,
++  window: { start: 0, end: 9 },
++  remainingLow: 40,
++  remainingHigh: 50,
++  startDate: '2026-01-05',
++  targetDate: '2026-03-02',
++  seed: 777,
++};
++const sample = weeks.map((w) => w.count);
++const link = 'https://example.com/app/#s=abc';
++
++describe('buildSummary (AC-24)', () => {
++  it('Question A: has question, inputs, 50/70/85/95, sentence, seed and link', () => {
++    const result = simulateA({ sample, startDate: base.startDate, seed: base.seed, remaining: { low: 40, high: 50 } });
++    const text = buildSummary({ scenario: base, result, warnings: [], link });
++    expect(text).toContain('When will 40-50 items be done?');
++    expect(text).toContain('Remaining items: 40-50');
++    expect(text).toContain('Start date: 5 January 2026');
++    for (const p of [50, 70, 85, 95]) expect(text).toContain(`- ${p}%:`);
++    expect(text).toMatch(/We're 85% confident of finishing by \d+ \w+ \d{4}\./);
++    expect(text).toContain('Seed: 777');
++    expect(text).toContain(`Link: ${link}`);
++    expect(text).not.toContain('Warnings');
++  });
++
++  it('Question B: reads percentiles as at least N items', () => {
++    const s: Scenario = { ...base, question: 'B' };
++    const result = simulateB({ sample, startDate: s.startDate, seed: s.seed, targetDate: s.targetDate });
++    const text = buildSummary({ scenario: s, result, warnings: [], link });
++    expect(text).toContain('How many items can we finish by 2 March 2026?');
++    expect(text).toMatch(/- 85%: at least \d+ items/);
++    expect(text).toMatch(/We're 85% confident of completing at least \d+ items by 2 March 2026\./);
++  });
++
++  it('lists warnings and scope change', () => {
++    const s: Scenario = { ...base, scopeLow: 10, scopeHigh: 20 };
++    const result = simulateA({ sample, startDate: s.startDate, seed: s.seed, remaining: 40 });
++    const text = buildSummary({
++      scenario: s,
++      result,
++      warnings: [{ code: 'little-history', severity: 'warning', message: 'Not much history.' }],
++      link,
++    });
++    expect(text).toContain('Scope change: 10-20% growth');
++    expect(text).toContain('Warnings\n- Not much history.');
++  });
++});
+diff --git a/src/state/summary.ts b/src/state/summary.ts
+new file mode 100644
+index 0000000..82c2e08
+--- /dev/null
++++ b/src/state/summary.ts
+@@ -0,0 +1,80 @@
++import type { HealthWarning } from '../engine/health.js';
++import { CAPPED_TEXT, formatDate } from '../components/format.js';
++import type { ForecastResult } from '../worker/forecastClient.js';
++import type { Scenario } from './scenario.js';
++
++export interface SummaryInput {
++  scenario: Scenario;
++  result: ForecastResult;
++  warnings: HealthWarning[];
++  /** Share link for the scenario. */
++  link: string;
++}
++
++function range(low: number, high: number, suffix = ''): string {
++  return low === high ? `${low}${suffix}` : `${low}-${high}${suffix}`;
++}
++
++function sampledWeeks(s: Scenario): number {
++  if (s.history.length === 0) return 0;
++  const excluded = s.excluded.filter((i) => i >= s.window.start && i <= s.window.end).length;
++  return Math.max(0, s.window.end - s.window.start + 1 - excluded);
++}
++
++/** Plain text for Slack or email: question, inputs, percentiles, recommendation, warnings, seed, link. */
++export function buildSummary({ scenario: s, result, warnings, link }: SummaryInput): string {
++  const lines: string[] = [];
++  const scope = s.scopeLow === 0 && s.scopeHigh === 0 ? 'none' : `${range(s.scopeLow, s.scopeHigh, '%')} growth`;
++
++  if (result.kind === 'A') {
++    lines.push(`Forecast: When will ${range(s.remainingLow, s.remainingHigh)} items be done?`);
++    lines.push('');
++    lines.push('Inputs');
++    lines.push(`- Remaining items: ${range(s.remainingLow, s.remainingHigh)}`);
++    lines.push(`- Start date: ${formatDate(s.startDate)}`);
++  } else {
++    lines.push(`Forecast: How many items can we finish by ${formatDate(s.targetDate)}?`);
++    lines.push('');
++    lines.push('Inputs');
++    lines.push(`- Start date: ${formatDate(s.startDate)}`);
++    lines.push(`- Target date: ${formatDate(s.targetDate)}`);
++  }
++  lines.push(`- Weeks of history sampled: ${sampledWeeks(s)}`);
++  lines.push(`- Scope change: ${scope}`);
++  lines.push(`- Simulation runs: ${s.runs}`);
++  lines.push('');
++  lines.push('Results');
++
++  const dateText = (v: { date: string | null; capped: boolean }) =>
++    v.capped || v.date === null ? CAPPED_TEXT : formatDate(v.date);
++
++  let sentence = '';
++  if (result.kind === 'A') {
++    for (const r of result.rows) lines.push(`- ${r.percentile}%: ${dateText(r.value)}`);
++    const at85 = result.rows.find((r) => r.percentile === 85)!.value;
++    sentence = at85.capped
++      ? "We can't give an 85% date: it would take more than 1,000 weeks."
++      : `We're 85% confident of finishing by ${dateText(at85)}.`;
++  } else if (result.lessThanAWeek) {
++    lines.push('- The target date is less than a week away, so there is nothing to forecast.');
++  } else {
++    for (const r of result.rows) lines.push(`- ${r.percentile}%: at least ${r.value} items`);
++    const at85 = result.rows.find((r) => r.percentile === 85)!.value;
++    sentence = `We're 85% confident of completing at least ${at85} items by ${formatDate(s.targetDate)}.`;
++  }
++  if (sentence) {
++    lines.push('');
++    lines.push(sentence);
++  }
++
++  if (warnings.length > 0) {
++    lines.push('');
++    lines.push('Warnings');
++    for (const w of warnings) lines.push(`- ${w.message}`);
++  }
++
++  lines.push('');
++  lines.push(`Seed: ${s.seed}`);
++  lines.push(`Link: ${link}`);
++  return lines.join('\n');
++}

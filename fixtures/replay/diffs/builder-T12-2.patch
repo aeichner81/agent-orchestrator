@@ -1,0 +1,27 @@
+diff --git a/src/components/RunChart.test.tsx b/src/components/RunChart.test.tsx
+index a4214c6..d6651fc 100644
+--- a/src/components/RunChart.test.tsx
++++ b/src/components/RunChart.test.tsx
+@@ -34,7 +34,8 @@ const sampledIn = (s: Scenario) => toEngineInput(s).sample;
+ 
+ /** Hue in degrees of a #rrggbb colour, or NaN for a neutral grey. */
+ function hueOf(hex: string): number {
+-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
++  const ch = (i: number) => parseInt(hex.replace('#', '').slice(i, i + 2), 16) / 255;
++  const [r, g, b] = [ch(0), ch(2), ch(4)] as [number, number, number];
+   const max = Math.max(r, g, b);
+   const d = max - Math.min(r, g, b);
+   if (d === 0) return NaN;
+diff --git a/src/components/RunChart.tsx b/src/components/RunChart.tsx
+index 40c26f4..462da46 100644
+--- a/src/components/RunChart.tsx
++++ b/src/components/RunChart.tsx
+@@ -80,7 +80,7 @@ export function RunChart({ weeks, window: win, excluded, onWindowChange, onToggl
+         aria-valuemin={h === 'start' ? 0 : win.start}
+         aria-valuemax={h === 'start' ? win.end : last}
+         aria-valuenow={idx}
+-        aria-valuetext={`${label}: week of ${weeks[idx].label} (week ${idx + 1} of ${n})`}
++        aria-valuetext={`${label}: week of ${weeks[idx]?.label ?? ''} (week ${idx + 1} of ${n})`}
+         className={styles.handle}
+         onKeyDown={onHandleKey(h)}
+         onPointerDown={(e) => {

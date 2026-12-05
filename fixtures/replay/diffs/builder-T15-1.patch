@@ -1,0 +1,393 @@
+diff --git a/src/App.module.css b/src/App.module.css
+new file mode 100644
+index 0000000..be2bd94
+--- /dev/null
++++ b/src/App.module.css
+@@ -0,0 +1,43 @@
++.app {
++  max-width: 60rem;
++  margin: 0 auto;
++  padding: 1rem;
++}
++
++.section {
++  margin-block: 1.5rem;
++}
++
++.tabs {
++  display: flex;
++  gap: 0.25rem;
++  border-bottom: 1px solid currentColor;
++}
++
++.tab,
++.tabActive {
++  font: inherit;
++  padding: 0.5rem 1rem;
++  cursor: pointer;
++  background: transparent;
++  color: inherit;
++  border: 1px solid transparent;
++  border-bottom: none;
++}
++
++.tabActive {
++  font-weight: 600;
++  border-color: currentColor;
++}
++
++.panel {
++  padding-block: 1rem;
++}
++
++.error {
++  color: var(--danger, #b3261e);
++}
++
++.running {
++  opacity: 0.7;
++}
+diff --git a/src/App.test.tsx b/src/App.test.tsx
+index a01cdde..0459fe5 100644
+--- a/src/App.test.tsx
++++ b/src/App.test.tsx
+@@ -1,10 +1,120 @@
+ // @vitest-environment jsdom
+-// A smoke test, so that the test setup is known to work.
+-import { render, screen } from '@testing-library/react';
+-import { expect, it } from 'vitest';
++import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { App } from './App.js';
++import { handleRequest } from './worker/forecast.worker.js';
++import type { ForecastJob, ForecastRunner } from './worker/forecastClient.js';
+ 
+-it('shows the title', () => {
+-  render(<App />);
+-  expect(screen.getByRole('heading', { name: 'When Will It Be Done?' })).toBeTruthy();
++const TODAY = '2026-06-10';
++
++/** Stand-in for the Web Worker: runs the engine in-process and records each job. */
++function makeRunner() {
++  const jobs: ForecastJob[] = [];
++  const runner: ForecastRunner = {
++    run: (job) => {
++      jobs.push(job);
++      const res = handleRequest({ id: 1, ...job } as Parameters<typeof handleRequest>[0]);
++      return res.ok ? Promise.resolve(res.result) : Promise.reject(new Error(res.error));
++    },
++    dispose: () => {},
++  };
++  return { runner, jobs };
++}
++
++const lastSample = (jobs: ForecastJob[]) => [...jobs[jobs.length - 1]!.input.sample];
++const sentence = () => screen.findByText(/confident of finishing by/);
++
++beforeEach(() => {
++  window.history.replaceState(null, '', '#');
++});
++afterEach(cleanup);
++
++describe('App', () => {
++  it('shows the title', () => {
++    render(<App runner={makeRunner().runner} today={TODAY} />);
++    expect(screen.getByRole('heading', { name: 'When Will It Be Done?' })).toBeTruthy();
++  });
++
++  it('forecasts from a demo dataset and shows the run chart (AC-12)', async () => {
++    const { runner, jobs } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await sentence();
++    expect(screen.getByRole('group', { name: 'Weekly throughput run chart' })).toBeTruthy();
++    expect(lastSample(jobs)).toHaveLength(20);
++  });
++
++  it('forecasts from typed weekly table counts (AC-10) and warns about 6 weeks (AC-5)', async () => {
++    const { runner, jobs } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('tab', { name: 'Weekly table' }));
++    for (let i = 0; i < 6; i++) fireEvent.click(screen.getByRole('button', { name: 'Add week' }));
++    const counts = [2, 4, 3, 5, 4, 6];
++    counts.forEach((c, i) => {
++      fireEvent.change(screen.getByLabelText(`Items finished in week ${i + 1}`), { target: { value: String(c) } });
++    });
++    fireEvent.click(screen.getByRole('button', { name: 'Apply counts' }));
++    await sentence();
++    expect(lastSample(jobs)).toEqual(counts);
++    expect(screen.getByText(/Not much history/)).toBeTruthy();
++  });
++
++  it('window and exclusions change the sample (AC-13, AC-14)', async () => {
++    const { runner, jobs } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await sentence();
++    expect(lastSample(jobs)).toHaveLength(20);
++
++    // Move the window start right by 2 weeks: 18 weeks sampled.
++    const start = screen.getByRole('slider', { name: 'Window start' });
++    fireEvent.keyDown(start, { key: 'ArrowRight' });
++    fireEvent.keyDown(screen.getByRole('slider', { name: 'Window start' }), { key: 'ArrowRight' });
++    await waitFor(() => expect(lastSample(jobs)).toHaveLength(18));
++
++    // Exclude a week inside the window: 17 weeks, and it is shown as excluded.
++    fireEvent.click(screen.getByTestId('week-10'));
++    await waitFor(() => expect(lastSample(jobs)).toHaveLength(17));
++    expect(screen.getByTestId('week-10').getAttribute('data-state')).toBe('excluded');
++    expect(screen.getByTestId('week-0').getAttribute('data-state')).toBe('outside window');
++  });
++
++  it('6 weeks shows the warning and still forecasts (AC-5)', async () => {
++    const { runner, jobs } = makeRunner();
++    render(<App runner={runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Steady Squad/ }));
++    await sentence();
++    fireEvent.keyDown(screen.getByRole('slider', { name: 'Window end' }), { key: 'Home' });
++    // Window is now week 0 only; widen end to 6 weeks with the arrow key.
++    for (let i = 0; i < 5; i++) {
++      fireEvent.keyDown(screen.getByRole('slider', { name: 'Window end' }), { key: 'ArrowRight' });
++    }
++    await waitFor(() => expect(lastSample(jobs)).toHaveLength(6));
++    expect(screen.getByText(/Not much history/)).toBeTruthy();
++    expect(await sentence()).toBeTruthy();
++  });
++
++  it('restores the same scenario and results from the URL hash (AC-6, AC-19)', async () => {
++    const first = makeRunner();
++    const { unmount } = render(<App runner={first.runner} today={TODAY} />);
++    fireEvent.click(screen.getByRole('button', { name: /Load Rollercoaster Team/ }));
++    await sentence();
++    const before = window.location.hash;
++    fireEvent.change(screen.getByLabelText('Seed'), { target: { value: '777' } });
++    await waitFor(() => expect(window.location.hash).not.toBe(before));
++    await waitFor(() => expect(window.location.hash.startsWith('#s=')).toBe(true));
++    const hash = window.location.hash;
++    const text1 = (await sentence()).textContent;
++    const sample1 = lastSample(first.jobs);
++    unmount();
++
++    // A fresh app (like a private window) opens the same link.
++    window.history.replaceState(null, '', hash);
++    const second = makeRunner();
++    render(<App runner={second.runner} today={TODAY} />);
++    const text2 = (await sentence()).textContent;
++    expect(text2).toBe(text1);
++    expect(lastSample(second.jobs)).toEqual(sample1);
++    expect((screen.getByLabelText('Seed') as HTMLInputElement).value).toBe('777');
++  });
+ });
+diff --git a/src/App.tsx b/src/App.tsx
+index 15ceb71..cc8dae9 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,7 +1,206 @@
+-export function App() {
++import { useEffect, useMemo, useReducer, useState } from 'react';
++import { CsvImport } from './components/CsvImport.js';
++import { DemoPicker } from './components/DemoPicker.js';
++import { QuestionForm } from './components/QuestionForm.js';
++import { ResultsPanel } from './components/ResultsPanel.js';
++import { RunChart } from './components/RunChart.js';
++import { WeeklyTable } from './components/WeeklyTable.js';
++import { healthChecks } from './engine/health.js';
++import { selectSample, weekStart } from './engine/history.js';
++import type { WeekCount } from './engine/types.js';
++import { defaultScenario, scenarioReducer } from './state/scenario.js';
++import type { Scenario, ScenarioWeek } from './state/scenario.js';
++import { scenarioFromHash, scenarioToHash } from './state/urlCodec.js';
++import { useForecast } from './worker/useForecast.js';
++import type { ForecastRunner } from './worker/forecastClient.js';
++import styles from './App.module.css';
++
++export interface AppProps {
++  /** Stand-in forecast runner for tests. Defaults to the Web Worker runner. */
++  runner?: ForecastRunner;
++  /** Today as YYYY-MM-DD. Defaults to the current date. */
++  today?: string;
++}
++
++type Tab = 'csv' | 'table' | 'demo';
++const TABS: { id: Tab; label: string }[] = [
++  { id: 'csv', label: 'CSV' },
++  { id: 'table', label: 'Weekly table' },
++  { id: 'demo', label: 'Demo data' },
++];
++
++const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
++
++function weekLabel(iso: string): string {
++  const [, m, d] = iso.split('-').map(Number);
++  return `${d} ${MONTHS[m! - 1]}`;
++}
++
++function addDays(iso: string, days: number): string {
++  const [y, m, d] = iso.split('-').map(Number);
++  return new Date(Date.UTC(y!, m! - 1, d! + days)).toISOString().slice(0, 10);
++}
++
++function toWeeks(history: WeekCount[]): ScenarioWeek[] {
++  return history.map((w) => ({ start: w.start, label: weekLabel(w.start), count: w.count }));
++}
++
++/** Counts from a table or demo: the last week ends just before the current week. */
++function weeksFromCounts(counts: number[], today: string): ScenarioWeek[] {
++  const firstStart = addDays(weekStart(today), -7 * counts.length);
++  return counts.map((count, i) => {
++    const start = addDays(firstStart, 7 * i);
++    return { start, label: weekLabel(start), count };
++  });
++}
++
++export function App({ runner, today }: AppProps = {}) {
++  const todayIso = useMemo(() => today ?? new Date().toISOString().slice(0, 10), [today]);
++  const [scenario, dispatch] = useReducer(scenarioReducer, undefined, defaultScenario);
++  const [tab, setTab] = useState<Tab>('demo');
++  const [hashState, setHashState] = useState<'loading' | 'ready'>(() =>
++    typeof window !== 'undefined' && /^#?s=./.test(window.location.hash) ? 'loading' : 'ready',
++  );
++  const [hashError, setHashError] = useState<string | null>(null);
++
++  // Load the scenario from the URL hash on start.
++  useEffect(() => {
++    if (hashState !== 'loading') return undefined;
++    let active = true;
++    scenarioFromHash(window.location.hash).then(
++      (s: Scenario | null) => {
++        if (!active) return;
++        if (s) dispatch({ type: 'replace', scenario: s });
++        setHashState('ready');
++      },
++      (err: unknown) => {
++        if (!active) return;
++        setHashError(err instanceof Error ? err.message : String(err));
++        setHashState('ready');
++      },
++    );
++    return () => {
++      active = false;
++    };
++    // Runs once on start.
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, []);
++
++  // Keep the hash in step with the scenario.
++  useEffect(() => {
++    if (hashState !== 'ready') return undefined;
++    let active = true;
++    scenarioToHash(scenario).then(
++      (hash) => {
++        if (active) window.history.replaceState(null, '', hash);
++      },
++      () => {},
++    );
++    return () => {
++      active = false;
++    };
++  }, [scenario, hashState]);
++
++  const forecast = useForecast(scenario, runner);
++
++  const warnings = useMemo(() => {
++    const { sample } = selectSample(scenario.history, scenario.window, scenario.excluded);
++    return healthChecks({
++      sample,
++      remainingHigh: scenario.question === 'A' ? scenario.remainingHigh : 0,
++    });
++  }, [scenario]);
++
++  const weekCounts = useMemo(() => scenario.history.map((w) => w.count), [scenario.history]);
++
+   return (
+-    <main>
++    <main className={styles.app}>
+       <h1>When Will It Be Done?</h1>
++
++      {hashError && (
++        <p role="alert" className={styles.error}>
++          {hashError}
++        </p>
++      )}
++
++      <section aria-label="Throughput input" className={styles.section}>
++        <div role="tablist" aria-label="Input method" className={styles.tabs}>
++          {TABS.map((t) => (
++            <button
++              key={t.id}
++              type="button"
++              role="tab"
++              id={`tab-${t.id}`}
++              aria-selected={tab === t.id}
++              aria-controls="input-panel"
++              className={tab === t.id ? styles.tabActive : styles.tab}
++              onClick={() => setTab(t.id)}
++            >
++              {t.label}
++            </button>
++          ))}
++        </div>
++        <div role="tabpanel" id="input-panel" aria-labelledby={`tab-${tab}`} className={styles.panel}>
++          {tab === 'csv' && (
++            <CsvImport
++              today={todayIso}
++              onApply={(history) => dispatch({ type: 'setHistory', history: toWeeks(history) })}
++            />
++          )}
++          {tab === 'table' && (
++            <WeeklyTable
++              weeks={weekCounts}
++              onApply={(counts) => {
++                const first = scenario.history[0];
++                const history = first
++                  ? counts.map((count, i) => {
++                      const start = addDays(first.start, 7 * i);
++                      return { start, label: weekLabel(start), count };
++                    })
++                  : weeksFromCounts(counts, todayIso);
++                dispatch({ type: 'setHistory', history });
++              }}
++            />
++          )}
++          {tab === 'demo' && (
++            <DemoPicker
++              onLoad={(demo) => dispatch({ type: 'setHistory', history: weeksFromCounts(demo.weeks, todayIso) })}
++            />
++          )}
++        </div>
++      </section>
++
++      <section aria-label="Throughput history" className={styles.section}>
++        <h2>Weekly throughput</h2>
++        <RunChart
++          weeks={scenario.history}
++          window={scenario.window}
++          excluded={scenario.excluded}
++          onWindowChange={(start, end) => dispatch({ type: 'setWindow', start, end })}
++          onToggleExclude={(index) => dispatch({ type: 'toggleExclude', index })}
++        />
++      </section>
++
++      <section aria-label="Question" className={styles.section}>
++        <h2>Your question</h2>
++        <QuestionForm value={scenario} onChange={(patch) => dispatch({ type: 'set', patch })} />
++      </section>
++
++      <section className={styles.section}>
++        <h2>Forecast</h2>
++        {forecast.status === 'running' && (
++          <p role="status" className={styles.running}>
++            Running the forecast…
++          </p>
++        )}
++        <ResultsPanel
++          result={forecast.result}
++          startDate={scenario.startDate}
++          targetDate={scenario.question === 'B' ? scenario.targetDate : undefined}
++          message={forecast.message}
++          warnings={warnings}
++        />
++      </section>
+     </main>
+   );
+ }

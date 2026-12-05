@@ -1,0 +1,55 @@
+diff --git a/src/components/DemoPicker.test.tsx b/src/components/DemoPicker.test.tsx
+index 4ee9669..4d950db 100644
+--- a/src/components/DemoPicker.test.tsx
++++ b/src/components/DemoPicker.test.tsx
+@@ -12,16 +12,18 @@ afterEach(cleanup);
+ function Harness() {
+   const [weeks, setWeeks] = useState<number[]>([]);
+   const [loaded, setLoaded] = useState<string>('none');
++  const [loads, setLoads] = useState(0);
+   return (
+     <>
+       <DemoPicker
+         onLoad={(d: DemoDataset) => {
+           setLoaded(d.name);
+           setWeeks(d.weeks);
++          setLoads((n) => n + 1);
+         }}
+       />
+       <p data-testid="loaded">{loaded}</p>
+-      <WeeklyTable weeks={weeks} onApply={vi.fn()} />
++      <WeeklyTable weeks={weeks} resetKey={loads} onApply={vi.fn()} />
+     </>
+   );
+ }
+diff --git a/src/components/WeeklyTable.tsx b/src/components/WeeklyTable.tsx
+index 40ffbfc..fdaa0fc 100644
+--- a/src/components/WeeklyTable.tsx
++++ b/src/components/WeeklyTable.tsx
+@@ -6,6 +6,8 @@ export interface WeeklyTableProps {
+   weeks: number[];
+   /** Called with the validated counts when the user applies. */
+   onApply: (weeks: number[]) => void;
++  /** Change this to force a re-seed from `weeks` (e.g. on every demo load). */
++  resetKey?: unknown;
+ }
+ 
+ /** Only whole numbers of 0 or more are valid. */
+@@ -13,13 +15,13 @@ export function isValidCount(text: string): boolean {
+   return /^\d+$/.test(text.trim());
+ }
+ 
+-export function WeeklyTable({ weeks, onApply }: WeeklyTableProps) {
++export function WeeklyTable({ weeks, onApply, resetKey }: WeeklyTableProps) {
+   const [draft, setDraft] = useState<string[]>(() => weeks.map(String));
+-  const [synced, setSynced] = useState(weeks);
++  const [synced, setSynced] = useState({ weeks, resetKey });
+ 
+   // Re-seed the draft when a new dataset arrives from outside (e.g. a demo).
+-  if (synced !== weeks) {
+-    setSynced(weeks);
++  if (synced.weeks !== weeks || synced.resetKey !== resetKey) {
++    setSynced({ weeks, resetKey });
+     setDraft(weeks.map(String));
+   }
+ 

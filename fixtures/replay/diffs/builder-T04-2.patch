@@ -1,0 +1,28 @@
+diff --git a/src/engine/health.test.ts b/src/engine/health.test.ts
+index a0d03cf..f276e57 100644
+--- a/src/engine/health.test.ts
++++ b/src/engine/health.test.ts
+@@ -41,8 +41,8 @@ describe('AC-5: six weeks of history', () => {
+   it('shows exactly one not-much-history warning, with the week count in the message', () => {
+     const warnings = healthChecks({ sample: [5, 5, 5, 5, 5, 5], remainingHigh: 10 });
+     expect(warnings.map((w) => w.code)).toEqual(['little-history']);
+-    expect(warnings[0].severity).toBe('warning');
+-    expect(warnings[0].message).toContain('6 weeks');
++    expect(warnings[0]?.severity).toBe('warning');
++    expect(warnings[0]?.message).toContain('6 weeks');
+   });
+   it('still warns at 7 weeks, and skips the process-change check', () => {
+     // A big shift between halves would trigger process-change at 8+ weeks.
+@@ -87,9 +87,9 @@ describe('AC-22: backlog is compared with the sample total, not the largest week
+   });
+   it('explains the backlog warning in its message', () => {
+     const [w] = healthChecks({ sample: Array(8).fill(5), remainingHigh: 121 });
+-    expect(w.code).toBe('large-backlog');
+-    expect(w.severity).toBe('warning');
+-    expect(w.message).toContain('3 times');
++    expect(w?.code).toBe('large-backlog');
++    expect(w?.severity).toBe('warning');
++    expect(w?.message).toContain('3 times');
+   });
+ });
+ 

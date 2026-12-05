@@ -1,0 +1,92 @@
+diff --git a/src/components/QuestionForm.test.tsx b/src/components/QuestionForm.test.tsx
+index 1ff4716..5ac9575 100644
+--- a/src/components/QuestionForm.test.tsx
++++ b/src/components/QuestionForm.test.tsx
+@@ -133,4 +133,87 @@ describe('QuestionForm', () => {
+       expect(c.tabIndex).toBeGreaterThanOrEqual(0);
+     }
+   });
++
++  it('AC-15: shows the start date (default from the scenario) and rejects an empty start date', () => {
++    const onChange = vi.fn();
++    render(<Harness onChange={onChange} />);
++    expect((screen.getByLabelText('Start date') as HTMLInputElement).value).toBe('2026-01-05');
++    type('Start date', '');
++    expect(screen.getByText('Enter a valid date.')).toBeTruthy();
++    expect(onChange).not.toHaveBeenCalledWith(expect.objectContaining({ startDate: '' }));
++  });
++
++  it('AC-15: clearing the high end of remaining items gives a single number', () => {
++    const onChange = vi.fn();
++    render(<Harness onChange={onChange} />);
++    type('Remaining items (low, or the single number)', '40');
++    type('Remaining items (high, optional)', '60');
++    type('Remaining items (high, optional)', '');
++    expect(onChange).toHaveBeenLastCalledWith({ remainingLow: 40, remainingHigh: 40 });
++  });
++
++  it('AC-15: rejects zero remaining items for a single number and blank low', () => {
++    const onChange = vi.fn();
++    render(<Harness onChange={onChange} />);
++    type('Remaining items (low, or the single number)', '0');
++    expect(screen.getByText('Enter at least 1 item.')).toBeTruthy();
++    type('Remaining items (low, or the single number)', '');
++    expect(screen.getByText('Enter a whole number of 0 or more.')).toBeTruthy();
++    expect(onChange).not.toHaveBeenCalled();
++  });
++
++  it('AC-16: Question B target date must be after the start date and is emitted when valid', () => {
++    const onChange = vi.fn();
++    render(<Harness onChange={onChange} />);
++    fireEvent.click(screen.getByLabelText(/Question B/));
++    onChange.mockClear();
++    type('Target date', '2026-01-05');
++    expect(screen.getByText('Target date must be after the start date.')).toBeTruthy();
++    type('Target date', 'not a date');
++    expect(screen.getByText('Enter a valid date.')).toBeTruthy();
++    expect(onChange).not.toHaveBeenCalled();
++    type('Target date', '2026-03-30');
++    expect(onChange).toHaveBeenLastCalledWith({ targetDate: '2026-03-30' });
++  });
++
++  it('AC-17: scope change bounds: -100 is the floor, blank is rejected, equal low and high are accepted', () => {
++    const onChange = vi.fn();
++    render(<Harness onChange={onChange} />);
++    type('Scope change low (%)', '-150');
++    expect(screen.getByText('Must be -100 or more.')).toBeTruthy();
++    type('Scope change low (%)', '');
++    expect(screen.getByText('Enter a percentage, for example 10.')).toBeTruthy();
++    expect(onChange).not.toHaveBeenCalled();
++    type('Scope change low (%)', '10');
++    type('Scope change high (%)', '10');
++    expect(onChange).toHaveBeenLastCalledWith({ scopeLow: 10, scopeHigh: 10 });
++  });
++
++  it('AC-19: seed and run count limits are enforced and the default run count is 10,000', () => {
++    const onChange = vi.fn();
++    render(<Harness onChange={onChange} />);
++    expect((screen.getByLabelText('Number of runs') as HTMLInputElement).value).toBe('10000');
++    type('Seed', '4294967296');
++    expect(screen.getByText(/Enter a whole number from 0 to 4294967295/)).toBeTruthy();
++    expect(onChange).not.toHaveBeenCalled();
++    type('Seed', '4294967295');
++    expect(onChange).toHaveBeenLastCalledWith({ seed: 4294967295 });
++    type('Number of runs', '100000');
++    expect(onChange).toHaveBeenLastCalledWith({ runs: 100000 });
++    type('Number of runs', '100001');
++    expect(screen.getByText(/Enter a whole number from 100 to 100000/)).toBeTruthy();
++  });
++
++  it('AC-29: Question switch is a labelled radio group and the New seed button is keyboard reachable', () => {
++    render(<Harness onChange={vi.fn()} />);
++    expect(screen.getByRole('group', { name: 'Question' })).toBeTruthy();
++    const a = screen.getByRole('radio', { name: /Question A/ }) as HTMLInputElement;
++    const b = screen.getByRole('radio', { name: /Question B/ }) as HTMLInputElement;
++    expect(a.checked).toBe(true);
++    expect(b.checked).toBe(false);
++    expect(a.tabIndex).toBeGreaterThanOrEqual(0);
++    expect(b.tabIndex).toBeGreaterThanOrEqual(0);
++    const newSeed = screen.getByRole('button', { name: 'New seed' });
++    expect(newSeed.tabIndex).toBeGreaterThanOrEqual(0);
++  });
+ });

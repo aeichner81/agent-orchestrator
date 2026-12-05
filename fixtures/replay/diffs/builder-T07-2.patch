@@ -1,0 +1,49 @@
+diff --git a/src/state/urlCodec.ts b/src/state/urlCodec.ts
+index ad10ad3..df8e494 100644
+--- a/src/state/urlCodec.ts
++++ b/src/state/urlCodec.ts
+@@ -25,14 +25,41 @@ async function pipe(bytes: Uint8Array, stream: CompressionStream | Decompression
+   const writer = stream.writable.getWriter();
+   // Do not await the write: the readable side must be drained at the same time.
+   const done = writer.write(bytes as BufferSource).then(() => writer.close());
+-  const buf = await new Response(stream.readable).arrayBuffer();
+-  await done;
++  // Always observe `done`, so a failure on the write side is never an unhandled rejection.
++  const doneResult = done.then(
++    () => null,
++    (e: unknown) => ({ e }),
++  );
++  let buf: ArrayBuffer;
++  try {
++    buf = await new Response(stream.readable).arrayBuffer();
++  } catch (e) {
++    await doneResult;
++    throw e;
++  }
++  const failed = await doneResult;
++  if (failed) throw failed.e;
+   return new Uint8Array(buf);
+ }
+ 
+ /** Only the current scenario is encoded. Saved scenarios are never part of it. */
+ export async function encodeScenario(s: Scenario): Promise<string> {
+-  const json = JSON.stringify({ v: VERSION, ...s });
++  const payload = {
++    v: VERSION,
++    history: s.history.map((w) => ({ start: w.start, label: w.label, count: w.count })),
++    window: { start: s.window.start, end: s.window.end },
++    excluded: s.excluded,
++    question: s.question,
++    remainingLow: s.remainingLow,
++    remainingHigh: s.remainingHigh,
++    startDate: s.startDate,
++    targetDate: s.targetDate,
++    scopeLow: s.scopeLow,
++    scopeHigh: s.scopeHigh,
++    seed: s.seed,
++    runs: s.runs,
++  };
++  const json = JSON.stringify(payload);
+   const packed = await pipe(new TextEncoder().encode(json), new CompressionStream('deflate'));
+   return toBase64Url(packed);
+ }

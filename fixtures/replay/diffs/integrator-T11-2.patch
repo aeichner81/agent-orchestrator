@@ -1,0 +1,463 @@
+diff --git a/src/components/DemoPicker.test.tsx b/src/components/DemoPicker.test.tsx
+new file mode 100644
+index 0000000..08306af
+--- /dev/null
++++ b/src/components/DemoPicker.test.tsx
+@@ -0,0 +1,123 @@
++// @vitest-environment jsdom
++import { describe, it, expect, vi, afterEach } from 'vitest';
++import { useState } from 'react';
++import { render, screen, fireEvent, cleanup } from '@testing-library/react';
++import { DemoPicker } from './DemoPicker.js';
++import { WeeklyTable } from './WeeklyTable.js';
++import { DEMO_DATASETS, type DemoDataset } from '../data/demos.js';
++
++afterEach(cleanup);
++
++/** Stand-in for the app: a demo load feeds the weekly table. */
++function Harness() {
++  const [weeks, setWeeks] = useState<number[]>([]);
++  const [loaded, setLoaded] = useState<string>('none');
++  const [loads, setLoads] = useState(0);
++  return (
++    <>
++      <DemoPicker
++        onLoad={(d: DemoDataset) => {
++          setLoaded(d.name);
++          setWeeks(d.weeks);
++          setLoads((n) => n + 1);
++        }}
++      />
++      <p data-testid="loaded">{loaded}</p>
++      <WeeklyTable weeks={weeks} resetKey={loads} onApply={vi.fn()} />
++    </>
++  );
++}
++
++const valuesInTable = () =>
++  screen.getAllByRole('textbox').map((i) => (i as HTMLInputElement).value);
++
++describe('DemoPicker', () => {
++  it('loads each of the three demos', () => {
++    const onLoad = vi.fn();
++    render(<DemoPicker onLoad={onLoad} />);
++    expect(screen.getAllByRole('button')).toHaveLength(3);
++    for (const d of DEMO_DATASETS) {
++      fireEvent.click(screen.getByRole('button', { name: `Load ${d.name}` }));
++      expect(onLoad).toHaveBeenLastCalledWith(d);
++    }
++    expect(onLoad).toHaveBeenCalledTimes(3);
++  });
++
++  it('offers exactly the three named demos, each described as fictional', () => {
++    expect(DEMO_DATASETS.map((d) => d.name)).toEqual([
++      'Steady Squad',
++      'Rollercoaster Team',
++      'New Process Team',
++    ]);
++    for (const d of DEMO_DATASETS) {
++      expect(d.description.toLowerCase()).toContain('fictional');
++    }
++  });
++
++  it('loads each demo into the weekly table, showing its counts', () => {
++    render(<Harness />);
++    for (const d of DEMO_DATASETS) {
++      fireEvent.click(screen.getByRole('button', { name: `Load ${d.name}` }));
++      expect(screen.getByTestId('loaded').textContent).toBe(d.name);
++      expect(valuesInTable()).toEqual(d.weeks.map(String));
++    }
++  });
++
++  it('restores a demo over edited counts when the same demo is loaded again', () => {
++    render(<Harness />);
++    const steady = DEMO_DATASETS[0]!;
++    fireEvent.click(screen.getByRole('button', { name: `Load ${steady.name}` }));
++    fireEvent.change(screen.getByLabelText('Items finished in week 1'), { target: { value: '99' } });
++    expect(valuesInTable()[0]).toBe('99');
++    fireEvent.click(screen.getByRole('button', { name: `Load ${steady.name}` }));
++    expect(valuesInTable()).toEqual(steady.weeks.map(String));
++  });
++
++  it('keeps the demo button labelled by name and linked to its description', () => {
++    render(<DemoPicker onLoad={vi.fn()} />);
++    for (const d of DEMO_DATASETS) {
++      const button = screen.getByRole('button', { name: `Load ${d.name}` });
++      expect(button.tagName).toBe('BUTTON');
++      const describedBy = button.getAttribute('aria-describedby');
++      expect(document.getElementById(describedBy!)?.textContent).toBe(d.description);
++    }
++  });
++
++  // AC-11: the demos have the shapes the spec describes.
++  describe('demo data', () => {
++    const steady = DEMO_DATASETS[0]!;
++    const rollercoaster = DEMO_DATASETS[1]!;
++    const newProcess = DEMO_DATASETS[2]!;
++
++    it('contains only whole, non-negative counts over 20 weeks', () => {
++      for (const d of DEMO_DATASETS) {
++        expect(d.weeks).toHaveLength(20);
++        for (const w of d.weeks) {
++          expect(Number.isInteger(w)).toBe(true);
++          expect(w).toBeGreaterThanOrEqual(0);
++        }
++      }
++    });
++
++    it('Steady Squad stays between 3 and 7 items a week', () => {
++      for (const w of steady.weeks) {
++        expect(w).toBeGreaterThanOrEqual(3);
++        expect(w).toBeLessThanOrEqual(7);
++      }
++    });
++
++    it('Rollercoaster Team is volatile with several zero weeks', () => {
++      const zeros = rollercoaster.weeks.filter((w) => w === 0).length;
++      expect(zeros).toBeGreaterThanOrEqual(3);
++      expect(Math.max(...rollercoaster.weeks) - Math.min(...rollercoaster.weeks)).toBeGreaterThanOrEqual(10);
++    });
++
++    it('New Process Team is clearly higher after week 10', () => {
++      const before = newProcess.weeks.slice(0, 10);
++      const after = newProcess.weeks.slice(10);
++      const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
++      expect(mean(after)).toBeGreaterThanOrEqual(mean(before) * 2);
++      expect(Math.min(...after)).toBeGreaterThan(Math.max(...before));
++    });
++  });
++});
+diff --git a/src/components/DemoPicker.tsx b/src/components/DemoPicker.tsx
+new file mode 100644
+index 0000000..3b67e59
+--- /dev/null
++++ b/src/components/DemoPicker.tsx
+@@ -0,0 +1,26 @@
++import { useId } from 'react';
++import { DEMO_DATASETS, type DemoDataset } from '../data/demos.js';
++
++export interface DemoPickerProps {
++  onLoad: (demo: DemoDataset) => void;
++}
++
++/** Lists the three fictional demos; each has its own load button. */
++export function DemoPicker({ onLoad }: DemoPickerProps) {
++  const headingId = useId();
++  return (
++    <section aria-labelledby={headingId}>
++      <h3 id={headingId}>Demo data</h3>
++      <ul>
++        {DEMO_DATASETS.map((d) => (
++          <li key={d.id}>
++            <button type="button" onClick={() => onLoad(d)} aria-describedby={`${headingId}-${d.id}`}>
++              Load {d.name}
++            </button>{' '}
++            <span id={`${headingId}-${d.id}`}>{d.description}</span>
++          </li>
++        ))}
++      </ul>
++    </section>
++  );
++}
+diff --git a/src/components/WeeklyTable.module.css b/src/components/WeeklyTable.module.css
+new file mode 100644
+index 0000000..f5b0a76
+--- /dev/null
++++ b/src/components/WeeklyTable.module.css
+@@ -0,0 +1,34 @@
++.form {
++  display: grid;
++  gap: 0.75rem;
++}
++
++.table {
++  border-collapse: collapse;
++}
++
++.table th,
++.table td {
++  padding: 0.25rem 0.5rem;
++  text-align: left;
++}
++
++.input {
++  width: 5rem;
++}
++
++.input[aria-invalid='true'] {
++  border: 2px solid #b00020;
++}
++
++.error {
++  color: #b00020;
++  margin-left: 0.5rem;
++}
++
++.actions {
++  display: flex;
++  gap: 0.5rem;
++  align-items: center;
++  flex-wrap: wrap;
++}
+diff --git a/src/components/WeeklyTable.test.tsx b/src/components/WeeklyTable.test.tsx
+new file mode 100644
+index 0000000..1071026
+--- /dev/null
++++ b/src/components/WeeklyTable.test.tsx
+@@ -0,0 +1,151 @@
++// @vitest-environment jsdom
++import { describe, it, expect, vi, afterEach } from 'vitest';
++import { render, screen, fireEvent, cleanup } from '@testing-library/react';
++import userEvent from '@testing-library/user-event';
++import { WeeklyTable } from './WeeklyTable.js';
++
++afterEach(cleanup);
++
++describe('WeeklyTable', () => {
++  // AC-10: typing counts into the table feeds the forecast.
++  it('labels every input and applies typed counts', () => {
++    const onApply = vi.fn();
++    render(<WeeklyTable weeks={[1, 2]} onApply={onApply} />);
++    fireEvent.change(screen.getByLabelText('Items finished in week 2'), { target: { value: '9' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Apply counts' }));
++    expect(onApply).toHaveBeenCalledWith([1, 9]);
++  });
++
++  it('applies zero as a valid count', () => {
++    const onApply = vi.fn();
++    render(<WeeklyTable weeks={[3]} onApply={onApply} />);
++    fireEvent.change(screen.getByLabelText('Items finished in week 1'), { target: { value: '0' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Apply counts' }));
++    expect(onApply).toHaveBeenCalledWith([0]);
++  });
++
++  it('trims surrounding spaces and applies the number as a number', () => {
++    const onApply = vi.fn();
++    render(<WeeklyTable weeks={[1]} onApply={onApply} />);
++    fireEvent.change(screen.getByLabelText('Items finished in week 1'), { target: { value: '  7 ' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Apply counts' }));
++    expect(onApply).toHaveBeenCalledWith([7]);
++  });
++
++  it('adds and removes weeks', () => {
++    const onApply = vi.fn();
++    render(<WeeklyTable weeks={[1, 2]} onApply={onApply} />);
++    fireEvent.click(screen.getByRole('button', { name: 'Add week' }));
++    fireEvent.change(screen.getByLabelText('Items finished in week 3'), { target: { value: '4' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Remove week 1' }));
++    fireEvent.click(screen.getByRole('button', { name: 'Apply counts' }));
++    expect(onApply).toHaveBeenCalledWith([2, 4]);
++  });
++
++  it('disables applying when every week has been removed', () => {
++    render(<WeeklyTable weeks={[1]} onApply={vi.fn()} />);
++    fireEvent.click(screen.getByRole('button', { name: 'Remove week 1' }));
++    expect(screen.queryAllByRole('textbox')).toHaveLength(0);
++    expect((screen.getByRole('button', { name: 'Apply counts' }) as HTMLButtonElement).disabled).toBe(true);
++  });
++
++  // AC-10 / AC-29: only whole numbers >= 0 are valid; invalid cells are flagged and block applying.
++  it.each(['-1', '2.5', 'abc', '', '+3', '3.0', '1e3', '3 items'])(
++    'flags %j and blocks applying',
++    (bad) => {
++      const onApply = vi.fn();
++      render(<WeeklyTable weeks={[1, 2]} onApply={onApply} />);
++      const input = screen.getByLabelText('Items finished in week 1');
++      fireEvent.change(input, { target: { value: bad } });
++      expect(input.getAttribute('aria-invalid')).toBe('true');
++      expect(screen.getAllByRole('alert')).toHaveLength(1);
++      const apply = screen.getByRole('button', { name: 'Apply counts' }) as HTMLButtonElement;
++      expect(apply.disabled).toBe(true);
++      fireEvent.submit(apply.closest('form')!);
++      expect(onApply).not.toHaveBeenCalled();
++      fireEvent.change(input, { target: { value: '0' } });
++      expect(input.getAttribute('aria-invalid')).toBe('false');
++      expect(apply.disabled).toBe(false);
++    },
++  );
++
++  it('links the flag message to its input with aria-describedby', () => {
++    render(<WeeklyTable weeks={[1, 2]} onApply={vi.fn()} />);
++    const input = screen.getByLabelText('Items finished in week 2');
++    fireEvent.change(input, { target: { value: '-4' } });
++    const describedBy = input.getAttribute('aria-describedby');
++    expect(describedBy).toBeTruthy();
++    const message = document.getElementById(describedBy!);
++    expect(message).not.toBeNull();
++    expect(message!.textContent).toContain('whole number');
++    expect(message!.getAttribute('role')).toBe('alert');
++  });
++
++  it('shows a flag only on the invalid cell and keeps the other valid cells unflagged', () => {
++    render(<WeeklyTable weeks={[1, 2, 3]} onApply={vi.fn()} />);
++    fireEvent.change(screen.getByLabelText('Items finished in week 2'), { target: { value: 'x' } });
++    expect(screen.getByLabelText('Items finished in week 1').getAttribute('aria-invalid')).toBe('false');
++    expect(screen.getByLabelText('Items finished in week 2').getAttribute('aria-invalid')).toBe('true');
++    expect(screen.getByLabelText('Items finished in week 3').getAttribute('aria-invalid')).toBe('false');
++    expect(screen.getAllByRole('alert')).toHaveLength(1);
++  });
++
++  it('keeps applying blocked while any one of several invalid cells remains', () => {
++    const onApply = vi.fn();
++    render(<WeeklyTable weeks={[1, 2]} onApply={onApply} />);
++    fireEvent.change(screen.getByLabelText('Items finished in week 1'), { target: { value: '-1' } });
++    fireEvent.change(screen.getByLabelText('Items finished in week 2'), { target: { value: '1.5' } });
++    expect(screen.getAllByRole('alert')).toHaveLength(2);
++    fireEvent.change(screen.getByLabelText('Items finished in week 1'), { target: { value: '4' } });
++    const apply = screen.getByRole('button', { name: 'Apply counts' }) as HTMLButtonElement;
++    expect(apply.disabled).toBe(true);
++    fireEvent.submit(apply.closest('form')!);
++    expect(onApply).not.toHaveBeenCalled();
++  });
++
++  // AC-29: every input is labelled and every control is a native, keyboard-reachable element.
++  it('gives every count input an accessible name and makes every control a native button or input', () => {
++    render(<WeeklyTable weeks={[5, 6, 7]} onApply={vi.fn()} />);
++    const inputs = screen.getAllByRole('textbox');
++    expect(inputs).toHaveLength(3);
++    inputs.forEach((input, i) => {
++      expect(input.getAttribute('aria-label')).toBe(`Items finished in week ${i + 1}`);
++      expect(input.tagName).toBe('INPUT');
++    });
++    for (const button of screen.getAllByRole('button')) {
++      expect(button.tagName).toBe('BUTTON');
++      expect(button.textContent || button.getAttribute('aria-label')).toBeTruthy();
++    }
++  });
++
++  it('is labelled by a table caption', () => {
++    render(<WeeklyTable weeks={[1]} onApply={vi.fn()} />);
++    expect(screen.getByRole('table', { name: 'Items finished per week' })).toBeTruthy();
++  });
++
++  // AC-29: the table can be edited and applied with the keyboard alone.
++  it('edits a count, adds a week and applies using only the keyboard', async () => {
++    const onApply = vi.fn();
++    const user = userEvent.setup();
++    render(<WeeklyTable weeks={[1, 2]} onApply={onApply} />);
++    const first = screen.getByLabelText('Items finished in week 1');
++    first.focus();
++    await user.keyboard('{Backspace}8');
++    expect((first as HTMLInputElement).value).toBe('8');
++    const add = screen.getByRole('button', { name: 'Add week' });
++    add.focus();
++    await user.keyboard('{Enter}');
++    expect(screen.getByLabelText('Items finished in week 3')).toBeTruthy();
++    const apply = screen.getByRole('button', { name: 'Apply counts' });
++    apply.focus();
++    await user.keyboard('{Enter}');
++    expect(onApply).toHaveBeenCalledWith([8, 2, 0]);
++  });
++
++  // AC-11 / AC-10: a dataset arriving from outside (a demo) replaces the table contents.
++  it('shows new weeks when a new dataset is passed in', () => {
++    const { rerender } = render(<WeeklyTable weeks={[1, 2]} onApply={vi.fn()} />);
++    rerender(<WeeklyTable weeks={[8, 9, 10]} onApply={vi.fn()} />);
++    expect(screen.getAllByRole('textbox').map((i) => (i as HTMLInputElement).value)).toEqual(['8', '9', '10']);
++  });
++});
+diff --git a/src/components/WeeklyTable.tsx b/src/components/WeeklyTable.tsx
+new file mode 100644
+index 0000000..fdaa0fc
+--- /dev/null
++++ b/src/components/WeeklyTable.tsx
+@@ -0,0 +1,99 @@
++import { useState } from 'react';
++import styles from './WeeklyTable.module.css';
++
++export interface WeeklyTableProps {
++  /** Items finished per week, oldest first. */
++  weeks: number[];
++  /** Called with the validated counts when the user applies. */
++  onApply: (weeks: number[]) => void;
++  /** Change this to force a re-seed from `weeks` (e.g. on every demo load). */
++  resetKey?: unknown;
++}
++
++/** Only whole numbers of 0 or more are valid. */
++export function isValidCount(text: string): boolean {
++  return /^\d+$/.test(text.trim());
++}
++
++export function WeeklyTable({ weeks, onApply, resetKey }: WeeklyTableProps) {
++  const [draft, setDraft] = useState<string[]>(() => weeks.map(String));
++  const [synced, setSynced] = useState({ weeks, resetKey });
++
++  // Re-seed the draft when a new dataset arrives from outside (e.g. a demo).
++  if (synced.weeks !== weeks || synced.resetKey !== resetKey) {
++    setSynced({ weeks, resetKey });
++    setDraft(weeks.map(String));
++  }
++
++  const invalid = draft.map((t) => !isValidCount(t));
++  const hasInvalid = invalid.some(Boolean);
++  const canApply = !hasInvalid && draft.length > 0;
++
++  const setCell = (i: number, value: string) =>
++    setDraft((d) => d.map((t, j) => (j === i ? value : t)));
++
++  return (
++    <form
++      className={styles.form}
++      onSubmit={(e) => {
++        e.preventDefault();
++        if (canApply) onApply(draft.map((t) => Number(t.trim())));
++      }}
++    >
++      <table className={styles.table}>
++        <caption>Items finished per week</caption>
++        <thead>
++          <tr>
++            <th scope="col">Week</th>
++            <th scope="col">Items finished</th>
++            <th scope="col">Remove</th>
++          </tr>
++        </thead>
++        <tbody>
++          {draft.map((text, i) => (
++            <tr key={i}>
++              <th scope="row">Week {i + 1}</th>
++              <td>
++                <input
++                  type="text"
++                  inputMode="numeric"
++                  aria-label={`Items finished in week ${i + 1}`}
++                  aria-invalid={invalid[i] ? 'true' : 'false'}
++                  aria-describedby={invalid[i] ? `weekly-error-${i}` : undefined}
++                  value={text}
++                  onChange={(e) => setCell(i, e.target.value)}
++                  className={styles.input}
++                />
++                {invalid[i] && (
++                  <span id={`weekly-error-${i}`} role="alert" className={styles.error}>
++                    Enter a whole number, 0 or more.
++                  </span>
++                )}
++              </td>
++              <td>
++                <button
++                  type="button"
++                  aria-label={`Remove week ${i + 1}`}
++                  onClick={() => setDraft((d) => d.filter((_, j) => j !== i))}
++                >
++                  Remove
++                </button>
++              </td>
++            </tr>
++          ))}
++        </tbody>
++      </table>
++      <div className={styles.actions}>
++        <button type="button" onClick={() => setDraft((d) => [...d, '0'])}>
++          Add week
++        </button>
++        <button type="submit" disabled={!canApply}>
++          Apply counts
++        </button>
++        {hasInvalid && (
++          <span className={styles.error}>Fix the flagged weeks before applying.</span>
++        )}
++      </div>
++    </form>
++  );
++}

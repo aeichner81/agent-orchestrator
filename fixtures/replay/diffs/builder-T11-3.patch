@@ -1,0 +1,24 @@
+diff --git a/src/components/DemoPicker.test.tsx b/src/components/DemoPicker.test.tsx
+index 4d950db..08306af 100644
+--- a/src/components/DemoPicker.test.tsx
++++ b/src/components/DemoPicker.test.tsx
+@@ -65,7 +65,7 @@ describe('DemoPicker', () => {
+ 
+   it('restores a demo over edited counts when the same demo is loaded again', () => {
+     render(<Harness />);
+-    const steady = DEMO_DATASETS[0];
++    const steady = DEMO_DATASETS[0]!;
+     fireEvent.click(screen.getByRole('button', { name: `Load ${steady.name}` }));
+     fireEvent.change(screen.getByLabelText('Items finished in week 1'), { target: { value: '99' } });
+     expect(valuesInTable()[0]).toBe('99');
+@@ -85,7 +85,9 @@ describe('DemoPicker', () => {
+ 
+   // AC-11: the demos have the shapes the spec describes.
+   describe('demo data', () => {
+-    const [steady, rollercoaster, newProcess] = DEMO_DATASETS;
++    const steady = DEMO_DATASETS[0]!;
++    const rollercoaster = DEMO_DATASETS[1]!;
++    const newProcess = DEMO_DATASETS[2]!;
+ 
+     it('contains only whole, non-negative counts over 20 weeks', () => {
+       for (const d of DEMO_DATASETS) {

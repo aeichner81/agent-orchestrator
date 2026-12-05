@@ -1,0 +1,513 @@
+diff --git a/src/worker/forecast.worker.test.ts b/src/worker/forecast.worker.test.ts
+new file mode 100644
+index 0000000..870fd52
+--- /dev/null
++++ b/src/worker/forecast.worker.test.ts
+@@ -0,0 +1,78 @@
++import { describe, it, expect, afterEach, vi } from 'vitest';
++import { handleRequest } from './forecast.worker.js';
++import type { ForecastRequest, ForecastResponse } from './forecast.worker.js';
++import { DEFAULT_RUNS } from '../engine/simulate.js';
++import type { QuestionAInput } from '../engine/simulate.js';
++import { defaultScenario, toEngineInput } from '../state/scenario.js';
++import type { ScenarioWeek } from '../state/scenario.js';
++
++afterEach(() => {
++  vi.unstubAllGlobals();
++});
++
++function weeks(n: number): ScenarioWeek[] {
++  return Array.from({ length: n }, (_, i) => ({
++    start: new Date(Date.UTC(2026, 0, 5 + 7 * i)).toISOString().slice(0, 10),
++    label: `w${i}`,
++    count: 3 + (i % 5),
++  }));
++}
++
++describe('forecast worker handleRequest', () => {
++  it('AC-18: default settings run 10,000 simulations and return one result per run', () => {
++    const setup = toEngineInput({ ...defaultScenario(), history: weeks(20), window: { start: 0, end: 19 } });
++    expect(setup.input).not.toBeNull();
++    expect(setup.input!.runs).toBe(DEFAULT_RUNS);
++    const res = handleRequest({ id: 1, question: 'A', input: setup.input as QuestionAInput });
++    expect(res.ok).toBe(true);
++    if (!res.ok || res.result.kind !== 'A') throw new Error('expected a Question A result');
++    expect(res.result.results.length).toBe(10000);
++  });
++
++  it('AC-7: 10,000 runs finish well inside one second in the engine', () => {
++    const input: QuestionAInput = {
++      sample: weeks(20).map((w) => w.count),
++      startDate: '2026-01-05',
++      seed: 42,
++      remaining: { low: 150, high: 200 },
++      growth: { low: 10, high: 20 },
++      runs: DEFAULT_RUNS,
++    };
++    const t0 = performance.now();
++    const res = handleRequest({ id: 2, question: 'A', input });
++    const elapsed = performance.now() - t0;
++    expect(res.ok).toBe(true);
++    expect(elapsed).toBeLessThan(1000);
++  });
++
++  it('echoes the request id on success', () => {
++    const input: QuestionAInput = { sample: [5], startDate: '2026-01-05', seed: 1, remaining: 50, runs: 10 };
++    const res = handleRequest({ id: 77, question: 'A', input });
++    expect(res.id).toBe(77);
++    expect(res.ok).toBe(true);
++  });
++
++  it('returns ok:false with the error message for a malformed request', () => {
++    const res = handleRequest({ id: 9, question: 'A', input: undefined as unknown as QuestionAInput });
++    expect(res.id).toBe(9);
++    expect(res.ok).toBe(false);
++    if (res.ok) throw new Error('expected an error');
++    expect(typeof res.error).toBe('string');
++    expect(res.error.length).toBeGreaterThan(0);
++  });
++});
++
++describe('forecast worker message wiring', () => {
++  it('answers a posted request with postMessage', async () => {
++    const posted: ForecastResponse[] = [];
++    vi.stubGlobal('postMessage', (m: ForecastResponse) => posted.push(m));
++    // Importing the module attaches onmessage when there is no `document` (Node, as in a worker).
++    await import('./forecast.worker.js');
++    const handler = (globalThis as unknown as { onmessage: (e: { data: ForecastRequest }) => void }).onmessage;
++    expect(typeof handler).toBe('function');
++    handler({ data: { id: 5, question: 'B', input: { sample: [4], startDate: '2026-01-05', targetDate: '2026-01-26', seed: 3, runs: 10 } } });
++    expect(posted.length).toBe(1);
++    expect(posted[0]!.id).toBe(5);
++    expect(posted[0]!.ok).toBe(true);
++  });
++});
+diff --git a/src/worker/forecast.worker.ts b/src/worker/forecast.worker.ts
+new file mode 100644
+index 0000000..32fbce5
+--- /dev/null
++++ b/src/worker/forecast.worker.ts
+@@ -0,0 +1,32 @@
++import { simulateA, simulateB } from '../engine/simulate.js';
++import type { QuestionAInput, QuestionBInput, ResultA, ResultB } from '../engine/simulate.js';
++
++export type ForecastRequest =
++  | { id: number; question: 'A'; input: QuestionAInput }
++  | { id: number; question: 'B'; input: QuestionBInput };
++
++export type ForecastResult = ResultA | ResultB;
++
++export type ForecastResponse =
++  | { id: number; ok: true; result: ForecastResult }
++  | { id: number; ok: false; error: string };
++
++/** Pure request handler, shared by the worker and by tests. */
++export function handleRequest(req: ForecastRequest): ForecastResponse {
++  try {
++    const result = req.question === 'A' ? simulateA(req.input) : simulateB(req.input);
++    return { id: req.id, ok: true, result };
++  } catch (e) {
++    return { id: req.id, ok: false, error: e instanceof Error ? e.message : String(e) };
++  }
++}
++
++const scope = globalThis as unknown as {
++  postMessage?: (m: ForecastResponse) => void;
++  onmessage: ((e: MessageEvent<ForecastRequest>) => void) | null;
++};
++
++// Only attach inside a worker (no `document`).
++if (typeof (globalThis as { document?: unknown }).document === 'undefined') {
++  scope.onmessage = (e) => scope.postMessage?.(handleRequest(e.data));
++}
+diff --git a/src/worker/forecastClient.test.ts b/src/worker/forecastClient.test.ts
+new file mode 100644
+index 0000000..d2e494b
+--- /dev/null
++++ b/src/worker/forecastClient.test.ts
+@@ -0,0 +1,116 @@
++import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
++import { createWorkerRunner } from './forecastClient.js';
++import type { ForecastJob, ForecastResult } from './forecastClient.js';
++import type { ForecastRequest, ForecastResponse } from './forecast.worker.js';
++import type { QuestionAInput } from '../engine/simulate.js';
++
++/** Stand-in for the browser Worker: records posts and lets the test send replies. */
++class FakeWorker {
++  static instances: FakeWorker[] = [];
++  readonly url: string;
++  readonly options: unknown;
++  posted: ForecastRequest[] = [];
++  terminated = false;
++  onmessage: ((e: { data: ForecastResponse }) => void) | null = null;
++  onerror: ((e: { message: string }) => void) | null = null;
++
++  constructor(url: URL | string, options?: unknown) {
++    this.url = String(url);
++    this.options = options;
++    FakeWorker.instances.push(this);
++  }
++  postMessage(m: ForecastRequest): void {
++    this.posted.push(m);
++  }
++  terminate(): void {
++    this.terminated = true;
++  }
++  reply(msg: ForecastResponse): void {
++    this.onmessage?.({ data: msg });
++  }
++}
++
++const fakeResult = (rows: number): ForecastResult =>
++  ({ kind: 'B', weeks: rows, lessThanAWeek: false, results: new Int32Array(0), rows: [] }) as ForecastResult;
++
++const job: ForecastJob = {
++  question: 'A',
++  input: { sample: [5], startDate: '2026-01-05', seed: 1, remaining: 50 } satisfies QuestionAInput,
++};
++
++beforeEach(() => {
++  FakeWorker.instances = [];
++  vi.stubGlobal('Worker', FakeWorker);
++});
++
++afterEach(() => {
++  vi.unstubAllGlobals();
++});
++
++describe('createWorkerRunner', () => {
++  it('creates a module worker from forecast.worker.ts via new URL(..., import.meta.url)', () => {
++    createWorkerRunner();
++    expect(FakeWorker.instances.length).toBe(1);
++    const w = FakeWorker.instances[0]!;
++    expect(w.url).toMatch(/forecast\.worker\.ts$/);
++    expect(w.options).toEqual({ type: 'module' });
++  });
++
++  it('posts the job with an id and resolves with the worker result', async () => {
++    const runner = createWorkerRunner();
++    const w = FakeWorker.instances[0]!;
++    const p = runner.run(job);
++    expect(w.posted).toEqual([{ id: 1, question: 'A', input: job.input }]);
++    const res = fakeResult(3);
++    w.reply({ id: 1, ok: true, result: res });
++    await expect(p).resolves.toBe(res);
++  });
++
++  it('drops a stale result: an older run resolves null when a newer run is posted', async () => {
++    const runner = createWorkerRunner();
++    const w = FakeWorker.instances[0]!;
++    const first = runner.run(job);
++    const second = runner.run(job);
++    expect(w.posted.map((m) => m.id)).toEqual([1, 2]);
++
++    // The first reply arrives after the second run was requested: it must be dropped.
++    w.reply({ id: 1, ok: true, result: fakeResult(1) });
++    await expect(first).resolves.toBeNull();
++
++    const latest = fakeResult(2);
++    w.reply({ id: 2, ok: true, result: latest });
++    await expect(second).resolves.toBe(latest);
++  });
++
++  it('resolves a superseded run with null even if the worker never answers it', async () => {
++    const runner = createWorkerRunner();
++    const first = runner.run(job);
++    runner.run(job);
++    await expect(first).resolves.toBeNull();
++  });
++
++  it('rejects with the engine error message', async () => {
++    const runner = createWorkerRunner();
++    const w = FakeWorker.instances[0]!;
++    const p = runner.run(job);
++    w.reply({ id: 1, ok: false, error: 'bad sample' });
++    await expect(p).rejects.toThrow('bad sample');
++  });
++
++  it('rejects pending runs when the worker crashes', async () => {
++    const runner = createWorkerRunner();
++    const w = FakeWorker.instances[0]!;
++    const p = runner.run(job);
++    w.onerror?.({ message: 'worker crashed' });
++    await expect(p).rejects.toThrow('worker crashed');
++  });
++
++  it('dispose terminates the worker and settles pending runs with null', async () => {
++    const runner = createWorkerRunner();
++    const w = FakeWorker.instances[0]!;
++    const p = runner.run(job);
++    runner.dispose();
++    expect(w.terminated).toBe(true);
++    await expect(p).resolves.toBeNull();
++  });
++});
+diff --git a/src/worker/forecastClient.ts b/src/worker/forecastClient.ts
+new file mode 100644
+index 0000000..7091c72
+--- /dev/null
++++ b/src/worker/forecastClient.ts
+@@ -0,0 +1,63 @@
++import type { QuestionAInput, QuestionBInput } from '../engine/simulate.js';
++import type { ForecastRequest, ForecastResponse, ForecastResult } from './forecast.worker.js';
++
++export type { ForecastResult };
++
++export interface ForecastJob {
++  question: 'A' | 'B';
++  input: QuestionAInput | QuestionBInput;
++}
++
++export interface ForecastRunner {
++  /**
++   * Run a forecast. Resolves with the result, or with null if a newer run
++   * superseded this one (stale results are dropped). Rejects on engine error.
++   */
++  run(job: ForecastJob): Promise<ForecastResult | null>;
++  dispose(): void;
++}
++
++function toRequest(id: number, job: ForecastJob): ForecastRequest {
++  return { id, question: job.question, input: job.input } as ForecastRequest;
++}
++
++export function createWorkerRunner(): ForecastRunner {
++  const worker = new Worker(new URL('./forecast.worker.ts', import.meta.url), { type: 'module' });
++  let latest = 0;
++  const pending = new Map<number, { resolve: (r: ForecastResult | null) => void; reject: (e: Error) => void }>();
++
++  worker.onmessage = (e: MessageEvent<ForecastResponse>) => {
++    const msg = e.data;
++    const p = pending.get(msg.id);
++    if (!p) return;
++    pending.delete(msg.id);
++    if (msg.id !== latest) p.resolve(null);
++    else if (msg.ok) p.resolve(msg.result);
++    else p.reject(new Error(msg.error));
++  };
++  worker.onerror = (e) => {
++    const err = new Error(e.message || 'Worker failed');
++    for (const p of pending.values()) p.reject(err);
++    pending.clear();
++  };
++
++  return {
++    run(job) {
++      const id = ++latest;
++      // Anything still pending is now stale.
++      for (const [oldId, p] of pending) {
++        pending.delete(oldId);
++        p.resolve(null);
++      }
++      return new Promise((resolve, reject) => {
++        pending.set(id, { resolve, reject });
++        worker.postMessage(toRequest(id, job));
++      });
++    },
++    dispose() {
++      worker.terminate();
++      for (const p of pending.values()) p.resolve(null);
++      pending.clear();
++    },
++  };
++}
+diff --git a/src/worker/useForecast.test.tsx b/src/worker/useForecast.test.tsx
+new file mode 100644
+index 0000000..cc76c59
+--- /dev/null
++++ b/src/worker/useForecast.test.tsx
+@@ -0,0 +1,133 @@
++// @vitest-environment jsdom
++import { describe, it, expect } from 'vitest';
++import { renderHook, waitFor } from '@testing-library/react';
++import { useForecast } from './useForecast.js';
++import { handleRequest } from './forecast.worker.js';
++import type { ForecastResult, ForecastRunner } from './forecastClient.js';
++import { defaultScenario, toEngineInput } from '../state/scenario.js';
++import type { Scenario, ScenarioWeek } from '../state/scenario.js';
++import { DEFAULT_RUNS, simulateA } from '../engine/simulate.js';
++
++/** Synchronous stand-in: runs the engine in-process, as the worker would. */
++const standIn: ForecastRunner = {
++  run: (job) => {
++    const res = handleRequest({ id: 1, ...job } as Parameters<typeof handleRequest>[0]);
++    return res.ok ? Promise.resolve(res.result) : Promise.reject(new Error(res.error));
++  },
++  dispose: () => {},
++};
++
++function scenario(patch: Partial<Scenario> = {}): Scenario {
++  const history = [3, 5, 4, 6].map((count, i) => ({ start: `2026-01-${String(5 + 7 * i).padStart(2, '0')}`, label: `w${i}`, count }));
++  return { ...defaultScenario(), history, window: { start: 0, end: 3 }, runs: 200, ...patch };
++}
++
++function weeks(n: number): ScenarioWeek[] {
++  return Array.from({ length: n }, (_, i) => ({
++    start: new Date(Date.UTC(2026, 0, 5 + 7 * i)).toISOString().slice(0, 10),
++    label: `w${i}`,
++    count: 3 + (i % 5),
++  }));
++}
++
++/*
++ * Note: each scenario is built once, outside the hook callback, and passed in as a prop.
++ * Building it inside the callback gives the hook a new object on every render, which
++ * re-runs the effect and loops forever.
++ */
++function renderForecast(s: Scenario, runner: ForecastRunner) {
++  return renderHook(({ s: current }: { s: Scenario }) => useForecast(current, runner), {
++    initialProps: { s },
++  });
++}
++
++describe('useForecast', () => {
++  it('runs the stand-in runner and returns a result', async () => {
++    const { result } = renderForecast(scenario(), standIn);
++    await waitFor(() => expect(result.current.status).toBe('done'));
++    expect(result.current.result?.kind).toBe('A');
++  });
++
++  it('is deterministic for a fixed seed', async () => {
++    const a = renderForecast(scenario(), standIn);
++    const b = renderForecast(scenario(), standIn);
++    await waitFor(() => expect(a.result.current.status).toBe('done'));
++    await waitFor(() => expect(b.result.current.status).toBe('done'));
++    expect(a.result.current.result?.rows).toEqual(b.result.current.result?.rows);
++  });
++
++  it('reports a message when there is no usable history', () => {
++    const { result } = renderForecast(scenario({ history: [], window: { start: 0, end: -1 } }), standIn);
++    expect(result.current.status).toBe('idle');
++    expect(result.current.message).toBeTruthy();
++  });
++
++  it('ignores a stale result (null) from the runner', async () => {
++    const stale: ForecastRunner = { run: () => Promise.resolve(null), dispose: () => {} };
++    const { result } = renderForecast(scenario(), stale);
++    await new Promise((r) => setTimeout(r, 10));
++    expect(result.current.status).toBe('running');
++    expect(result.current.result).toBeNull();
++  });
++
++  it('surfaces runner errors', async () => {
++    const bad: ForecastRunner = { run: () => Promise.reject(new Error('boom')), dispose: () => {} };
++    const { result } = renderForecast(scenario(), bad);
++    await waitFor(() => expect(result.current.status).toBe('error'));
++    expect(result.current.message).toBe('boom');
++  });
++
++  it('recomputes for Question B', async () => {
++    const { result } = renderForecast(scenario({ question: 'B' }), standIn);
++    await waitFor(() => expect(result.current.status).toBe('done'));
++    expect(result.current.result?.kind).toBe('B');
++  });
++
++  it('AC-18: default settings make 10,000 runs, one result per run', async () => {
++    const s = scenario({ history: weeks(20), window: { start: 0, end: 19 }, runs: DEFAULT_RUNS });
++    const { result } = renderForecast(s, standIn);
++    await waitFor(() => expect(result.current.status).toBe('done'));
++    expect(result.current.result?.kind).toBe('A');
++    expect(result.current.result?.results.length).toBe(DEFAULT_RUNS);
++  });
++
++  it('recomputes when the scenario changes, and shows the new result', async () => {
++    const first = scenario({ remainingLow: 30, remainingHigh: 30 });
++    const second = scenario({ remainingLow: 90, remainingHigh: 90 });
++    const { result, rerender } = renderForecast(first, standIn);
++    await waitFor(() => expect(result.current.status).toBe('done'));
++    rerender({ s: second });
++    await waitFor(() => expect(result.current.status).toBe('done'));
++    const setup = toEngineInput(second);
++    const expected = simulateA(setup.input as Parameters<typeof simulateA>[0]);
++    expect(result.current.result?.rows).toEqual(expected.rows);
++  });
++
++  it('drops a stale result that arrives after a newer run has started', async () => {
++    // Deferred runner: each call's promise is resolved by hand, so the order is controlled.
++    const resolvers: Array<(r: ForecastResult | null) => void> = [];
++    const deferred: ForecastRunner = {
++      run: () => new Promise<ForecastResult | null>((res) => resolvers.push(res)),
++      dispose: () => {},
++    };
++    const oldS = scenario({ remainingLow: 30, remainingHigh: 30 });
++    const newS = scenario({ remainingLow: 90, remainingHigh: 90 });
++    const { result, rerender } = renderForecast(oldS, deferred);
++    rerender({ s: newS });
++    expect(resolvers.length).toBe(2);
++
++    const resultFor = (s: Scenario) =>
++      handleRequest({ id: 1, question: 'A', input: toEngineInput(s).input as Parameters<typeof simulateA>[0] });
++    const newRes = resultFor(newS);
++    const oldRes = resultFor(oldS);
++    if (!newRes.ok || !oldRes.ok) throw new Error('engine failed in test setup');
++
++    resolvers[1]!(newRes.result);
++    await waitFor(() => expect(result.current.status).toBe('done'));
++    // The superseded run finishes last; it must not overwrite the newer result.
++    resolvers[0]!(oldRes.result);
++    await new Promise((r) => setTimeout(r, 10));
++    expect(result.current.result).toBe(newRes.result);
++    expect(result.current.result?.rows).toEqual(newRes.result.rows);
++  });
++});
+diff --git a/src/worker/useForecast.ts b/src/worker/useForecast.ts
+new file mode 100644
+index 0000000..2338280
+--- /dev/null
++++ b/src/worker/useForecast.ts
+@@ -0,0 +1,55 @@
++import { useEffect, useMemo, useState } from 'react';
++import { toEngineInput } from '../state/scenario.js';
++import type { Scenario } from '../state/scenario.js';
++import { createWorkerRunner } from './forecastClient.js';
++import type { ForecastResult, ForecastRunner } from './forecastClient.js';
++
++export interface ForecastState {
++  status: 'idle' | 'running' | 'done' | 'error';
++  result: ForecastResult | null;
++  /** Why no forecast is possible (empty history), or an engine error. */
++  message: string | null;
++}
++
++const IDLE: ForecastState = { status: 'idle', result: null, message: null };
++
++/**
++ * Runs the forecast for a scenario whenever it changes.
++ * Pass `runner` to inject a stand-in (jsdom has no Web Worker).
++ */
++export function useForecast(scenario: Scenario, runner?: ForecastRunner): ForecastState {
++  const [state, setState] = useState<ForecastState>(IDLE);
++  const setup = useMemo(() => toEngineInput(scenario), [scenario]);
++
++  useEffect(() => {
++    if (!setup.input) {
++      setState({ status: 'idle', result: null, message: setup.message });
++      return undefined;
++    }
++    const input = setup.input;
++    let active = true;
++    const r = runner ?? getDefaultRunner();
++    setState((s) => ({ status: 'running', result: s.result, message: null }));
++    r.run({ question: setup.question, input }).then(
++      (result) => {
++        if (!active || result === null) return;
++        setState({ status: 'done', result, message: null });
++      },
++      (err: unknown) => {
++        if (!active) return;
++        setState({ status: 'error', result: null, message: err instanceof Error ? err.message : String(err) });
++      },
++    );
++    return () => {
++      active = false;
++    };
++  }, [setup, runner]);
++
++  return state;
++}
++
++let defaultRunner: ForecastRunner | null = null;
++function getDefaultRunner(): ForecastRunner {
++  defaultRunner ??= createWorkerRunner();
++  return defaultRunner;
++}
